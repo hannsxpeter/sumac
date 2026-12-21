@@ -4,11 +4,11 @@ use std::path::Path;
 use rmcp::model::*;
 use rmcp::service::RunningService;
 use rmcp::transport::TokioChildProcess;
-use rmcp::{RoleClient, ServiceExt};
+use rmcp::{ClientServiceExt, RoleClient};
 use tokio::process::Command;
 
 use crate::cli_surfaces::parse_command_spec;
-use crate::client::build_call_tool_params;
+use crate::client::{build_call_tool_params, mcp_client_lifecycle};
 use crate::error::{Result, SxmcError};
 
 /// A client connected to an MCP server over stdio.
@@ -23,6 +23,7 @@ impl StdioClient {
         env_vars: &[(String, String)],
         cwd: Option<&Path>,
     ) -> Result<Self> {
+        let lifecycle = mcp_client_lifecycle()?;
         let parts = parse_command_spec(command)?;
         if parts.is_empty() {
             return Err(SxmcError::Other("Empty command spec".into()));
@@ -44,9 +45,9 @@ impl StdioClient {
             .map_err(|e| SxmcError::McpError(format_spawn_error(&executable, &e)))?;
 
         let service = ()
-            .serve(transport)
+            .serve_with_lifecycle(transport, lifecycle)
             .await
-            .map_err(|e| SxmcError::McpError(format!("Failed to initialize MCP session: {}", e)))?;
+            .map_err(|e| SxmcError::McpError(format!("Failed to negotiate MCP session: {}", e)))?;
 
         Ok(Self { service })
     }
@@ -114,9 +115,9 @@ impl StdioClient {
         Ok(result)
     }
 
-    /// Return negotiated MCP server information from the initialization handshake.
-    pub fn server_info(&self) -> Option<ServerInfo> {
-        self.service.peer_info().cloned()
+    /// Return negotiated MCP server information from the lifecycle handshake.
+    pub fn server_info(&self) -> Option<ServerPeerInfo> {
+        self.service.peer_info().map(|info| (*info).clone())
     }
 
     /// Read a resource by URI.

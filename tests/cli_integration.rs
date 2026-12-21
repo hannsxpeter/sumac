@@ -6789,6 +6789,96 @@ fn test_no_subcommand_shows_help() {
 }
 
 #[test]
+fn test_mcp_lifecycle_legacy_and_discovery_fallback() {
+    let source = stateful_mcp_command_spec();
+    for (mode, startup) in [
+        (None, "initialize notifications/initialized"),
+        (Some("initialize"), "initialize notifications/initialized"),
+        (
+            Some("auto"),
+            "server/discover initialize notifications/initialized",
+        ),
+    ] {
+        let mut cmd = sxmc();
+        cmd.env_remove("SXMC_MCP_LIFECYCLE");
+        if let Some(mode) = mode {
+            cmd.env("SXMC_MCP_LIFECYCLE", mode);
+        }
+        let output = cmd
+            .env("SXMC_TEST_EXPECT_STARTUP", startup)
+            .timeout(Duration::from_secs(15))
+            .args(["stdio", &source, "remember_state", "key=one", "value=two"])
+            .assert()
+            .success();
+        let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert_eq!(result, json!({"stored":true,"key":"one","value":"two"}));
+    }
+}
+
+#[test]
+fn test_mcp_lifecycle_invalid_mode_fails_before_connecting() {
+    for (transport, source) in [
+        ("stdio", "no-such-server-sxmc"),
+        ("http", "http://127.0.0.1:9/mcp"),
+    ] {
+        sxmc()
+            .env("SXMC_MCP_LIFECYCLE", "invalid")
+            .timeout(Duration::from_secs(10))
+            .args([transport, source, "--list"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("SXMC_MCP_LIFECYCLE"));
+    }
+}
+
+#[test]
+fn test_mcp_lifecycle_discovery_over_stdio_and_http() {
+    let inner = json!([sxmc_bin_string(), "serve", "--paths", "tests/fixtures"]).to_string();
+    let (mut child, port) = spawn_http_server(&["--paths", "tests/fixtures"]);
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let mut outputs = Vec::new();
+    for (transport, source) in [("stdio", inner), ("http", url)] {
+        for action in ["--describe", "get_available_skills"] {
+            outputs.push((
+                action,
+                sxmc()
+                    .env("SXMC_MCP_LIFECYCLE", "auto")
+                    .timeout(Duration::from_secs(15))
+                    .args([transport, &source, action])
+                    .output(),
+            ));
+        }
+    }
+    child.kill().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "MCP HTTP server did not exit after kill"
+        );
+        std::thread::sleep(Duration::from_millis(10)); // lessons: allow L4 Bound try_wait polling by deadline
+    }
+    for (action, output) in outputs {
+        let output = output.unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if action == "--describe" {
+            assert_eq!(result["protocol_version"], "2026-07-28");
+        } else {
+            assert!(result
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "simple-skill"));
+        }
+    }
+}
+
+#[test]
 fn test_stdio_lists_hybrid_skill_tools() {
     let inner = format!("{} serve --paths tests/fixtures", sxmc_bin_string());
 

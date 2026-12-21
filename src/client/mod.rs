@@ -11,7 +11,8 @@
 //! - local codebase manifests and task runners via [`crate::client::codebase`]
 //! - saved HAR captures via [`crate::client::traffic`]
 
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, ProtocolVersion};
+use rmcp::ClientLifecycleMode;
 
 pub mod api;
 pub mod codebase;
@@ -22,6 +23,23 @@ pub mod mcp_http;
 pub mod mcp_stdio;
 pub mod openapi;
 pub mod traffic;
+
+pub(crate) fn mcp_client_lifecycle() -> crate::error::Result<ClientLifecycleMode> {
+    // Older servers can terminate immediately on a discovery probe. Never restart
+    // a user's subprocess to retry negotiation.
+    match std::env::var("SXMC_MCP_LIFECYCLE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("initialize") => {
+            Ok(ClientLifecycleMode::Initialize)
+        }
+        Ok("auto") => Ok(ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            legacy_version: Some(ProtocolVersion::V_2025_11_25),
+        }),
+        _ => Err(crate::error::SxmcError::Other(
+            "SXMC_MCP_LIFECYCLE must be initialize or auto".into(),
+        )),
+    }
+}
 
 pub(crate) fn build_call_tool_params(
     name: &str,

@@ -15,7 +15,7 @@ use clap_complete::generate;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
-use rmcp::model::{Prompt, Resource, ServerInfo, Tool};
+use rmcp::model::{Prompt, Resource, ServerPeerInfo, Tool};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -456,7 +456,7 @@ impl ConnectedMcpClient {
         }
     }
 
-    fn server_info(&self) -> Option<ServerInfo> {
+    fn server_info(&self) -> Option<ServerPeerInfo> {
         match self {
             Self::Stdio(client) => client.server_info(),
             Self::Http(client) => client.server_info(),
@@ -716,7 +716,7 @@ struct McpCapabilities {
 }
 
 impl McpCapabilities {
-    fn from_server_info(server_info: Option<&ServerInfo>) -> Self {
+    fn from_server_info(server_info: Option<&ServerPeerInfo>) -> Self {
         match server_info {
             Some(info) => Self {
                 tools: Some(info.capabilities.tools.is_some()),
@@ -794,7 +794,7 @@ fn print_empty_surface_notice(surface: McpSurface, advertised: Option<bool>) {
 }
 
 fn build_mcp_description(
-    server_info: Option<&ServerInfo>,
+    server_info: Option<&ServerPeerInfo>,
     tools: &[Tool],
     prompts: &[Prompt],
     resources: &[Resource],

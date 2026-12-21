@@ -243,8 +243,10 @@ impl SkillsServer {
         })?;
 
         match return_type {
-            ReturnType::Content => Ok(CallToolResult::success(vec![Content::text(content)])),
-            ReturnType::FilePath => Ok(CallToolResult::success(vec![Content::text(file_path)])),
+            ReturnType::Content => Ok(CallToolResult::success(vec![ContentBlock::text(content)])),
+            ReturnType::FilePath => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(file_path)]))
+            }
             ReturnType::Both => json_success(serde_json::json!({
                 "name": skill.name,
                 "description": skill.frontmatter.description,
@@ -288,9 +290,11 @@ impl SkillsServer {
         match return_type {
             ReturnType::Content => {
                 let content = read_text_file(&resolved_path)?;
-                Ok(CallToolResult::success(vec![Content::text(content)]))
+                Ok(CallToolResult::success(vec![ContentBlock::text(content)]))
             }
-            ReturnType::FilePath => Ok(CallToolResult::success(vec![Content::text(file_path)])),
+            ReturnType::FilePath => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(file_path)]))
+            }
             ReturnType::Both => {
                 let content = read_text_file(&resolved_path)?;
                 json_success(serde_json::json!({
@@ -345,31 +349,37 @@ impl ServerHandler for SkillsServer {
             ));
         }
 
-        Ok(ListToolsResult {
-            tools,
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListToolsResult::with_all_items(tools)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<CallToolResponse, McpError> {
         let tool_name: &str = request.name.as_ref();
 
         match tool_name {
-            TOOL_GET_AVAILABLE_SKILLS => return json_success(self.list_available_skills()),
-            TOOL_GET_SKILL_DETAILS => return self.get_skill_details(request.arguments.as_ref()),
+            TOOL_GET_AVAILABLE_SKILLS => {
+                return json_success(self.list_available_skills()).map(Into::into)
+            }
+            TOOL_GET_SKILL_DETAILS => {
+                return self
+                    .get_skill_details(request.arguments.as_ref())
+                    .map(Into::into)
+            }
             TOOL_GET_SKILL_RELATED_FILE => {
-                return self.get_skill_related_file(request.arguments.as_ref())
+                return self
+                    .get_skill_related_file(request.arguments.as_ref())
+                    .map(Into::into)
             }
             _ => {}
         }
 
         if let Some(index) = self.discovery_tool_index.get(tool_name) {
-            return json_success(self.discovery_tools[*index].content.clone());
+            return json_success(self.discovery_tools[*index].content.clone()).map(Into::into);
         }
 
         let (si, sci) = self.tool_index.get(tool_name).ok_or_else(|| {
@@ -400,11 +410,11 @@ impl ServerHandler for SkillsServer {
                         "\nSTDERR: {}\nExit code: {}",
                         result.stderr, result.exit_code
                     ));
-                    return Ok(CallToolResult::error(vec![Content::text(output)]));
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(output)]).into());
                 }
-                Ok(CallToolResult::success(vec![Content::text(output)]))
+                Ok(CallToolResult::success(vec![ContentBlock::text(output)]).into())
             }
-            Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(e.to_string())]).into()),
         }
     }
 
@@ -441,18 +451,16 @@ impl ServerHandler for SkillsServer {
             })
             .collect();
 
-        Ok(ListPromptsResult {
-            prompts,
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListPromptsResult::with_all_items(prompts)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn get_prompt(
         &self,
         request: GetPromptRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<GetPromptResult, McpError> {
+    ) -> Result<GetPromptResponse, McpError> {
         let skill_idx = self.skill_index.get(&request.name).ok_or_else(|| {
             McpError::invalid_params(format!("Unknown prompt: {}", request.name), None)
         })?;
@@ -474,9 +482,11 @@ impl ServerHandler for SkillsServer {
 
         body = body.replace("$ARGUMENTS", "");
 
-        let messages = vec![PromptMessage::new_text(PromptMessageRole::User, body)];
+        let messages = vec![PromptMessage::new_text(Role::User, body)];
 
-        Ok(GetPromptResult::new(messages).with_description(skill.frontmatter.description.clone()))
+        Ok(GetPromptResult::new(messages)
+            .with_description(skill.frontmatter.description.clone())
+            .into())
     }
 
     async fn list_resources(
@@ -489,41 +499,36 @@ impl ServerHandler for SkillsServer {
             .iter()
             .flat_map(|skill| {
                 skill.references.iter().map(|r| {
-                    let raw = RawResource::new(r.uri.clone(), r.name.clone())
+                    Resource::new(r.uri.clone(), r.name.clone())
                         .with_description(format!("Reference from skill '{}'", skill.name))
-                        .with_mime_type(mime_from_name(&r.name));
-                    Annotated::new(raw, None)
+                        .with_mime_type(mime_from_name(&r.name))
                 })
             })
             .chain(self.discovery_resources.iter().map(|resource| {
-                let raw = RawResource::new(resource.uri.clone(), resource.name.clone())
+                Resource::new(resource.uri.clone(), resource.name.clone())
                     .with_description(resource.description.clone())
-                    .with_mime_type(resource.mime_type.clone());
-                Annotated::new(raw, None)
+                    .with_mime_type(resource.mime_type.clone())
             }))
             .chain((!self.discovery_resources.is_empty()).then(|| {
-                let raw = RawResource::new(
+                Resource::new(
                     "sxmc-discovery://snapshots".to_string(),
                     "Mounted discovery snapshot index".to_string(),
                 )
                 .with_description("Index of discovery snapshots exposed through this MCP server.")
-                .with_mime_type("application/json");
-                Annotated::new(raw, None)
+                .with_mime_type("application/json")
             }))
             .collect();
 
-        Ok(ListResourcesResult {
-            resources,
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListResourcesResult::with_all_items(resources)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<ReadResourceResult, McpError> {
+    ) -> Result<ReadResourceResponse, McpError> {
         let uri_str = request.uri.as_str();
 
         let lookup = self.resource_index.get(uri_str).ok_or_else(|| {
@@ -540,16 +545,22 @@ impl ServerHandler for SkillsServer {
                     )
                 })?;
 
-                Ok(ReadResourceResult::new(vec![ResourceContents::text(
-                    content, uri_str,
-                )]))
+                Ok(
+                    ReadResourceResult::new(vec![ResourceContents::text(content, uri_str)])
+                        .with_ttl_ms(0)
+                        .with_cache_scope(CacheScope::Private)
+                        .into(),
+                )
             }
             ResourceLookup::DiscoverySnapshot(index) => {
                 let resource = &self.discovery_resources[*index];
                 Ok(ReadResourceResult::new(vec![ResourceContents::text(
                     resource.content.clone(),
                     uri_str,
-                )]))
+                )])
+                .with_ttl_ms(0)
+                .with_cache_scope(CacheScope::Private)
+                .into())
             }
             ResourceLookup::DiscoveryIndex => {
                 let content = serde_json::to_string_pretty(&serde_json::json!({
@@ -565,9 +576,12 @@ impl ServerHandler for SkillsServer {
                     }).collect::<Vec<_>>(),
                 }))
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-                Ok(ReadResourceResult::new(vec![ResourceContents::text(
-                    content, uri_str,
-                )]))
+                Ok(
+                    ReadResourceResult::new(vec![ResourceContents::text(content, uri_str)])
+                        .with_ttl_ms(0)
+                        .with_cache_scope(CacheScope::Private)
+                        .into(),
+                )
             }
         }
     }
@@ -656,7 +670,7 @@ fn json_success(value: serde_json::Value) -> Result<CallToolResult, McpError> {
     let text = serde_json::to_string_pretty(&value).map_err(|e| {
         McpError::internal_error(format!("Failed to serialize tool response: {}", e), None)
     })?;
-    Ok(CallToolResult::success(vec![Content::text(text)]))
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
 fn read_text_file(path: &Path) -> Result<String, McpError> {

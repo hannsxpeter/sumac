@@ -36,6 +36,12 @@ Recommended default for hosted deployments:
 - keep the service behind a reverse proxy for TLS and access control
 - keep request-body and concurrency limits in place for public or semi-public deployments
 
+When a reverse proxy connects to a loopback listener, set the upstream
+`Host` header to the local address, such as `127.0.0.1:8000`. Forwarding
+the public hostname to that listener can cause a 403 on `/mcp` even when
+`/healthz` succeeds. Both `serve` and `wrap` accept remote hostnames when
+bound to a network interface or to `0.0.0.0`.
+
 ## Release Process
 
 Before a release:

@@ -32,7 +32,9 @@ Run only manifests you trust. They execute local commands.
 
 ## Check what changed after a tool upgrade
 
-Save a profile of the installed GitHub CLI, then compare it after an upgrade.
+Sumac reads help from the executable on your machine. This works for private
+CLIs too, including tools whose flags differ from the public documentation.
+Try saving a profile of the GitHub CLI, then compare it after an upgrade.
 
 ```bash
 sxmc inspect cli gh --depth 1 --format json > before.json
@@ -40,8 +42,8 @@ sxmc inspect cli gh --depth 1 --format json > before.json
 sxmc inspect diff gh --depth 1 --before before.json --exit-code
 ```
 
-Inspection reads the tool's help. It can flag changes to commands and required
-options. Use `sxmc check` to verify the results your workflow depends on.
+Inspection can flag changes to commands and required options. Use `sxmc check`
+to verify the results your workflow depends on.
 
 ## Keep agent instructions current
 

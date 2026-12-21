@@ -13,14 +13,14 @@ use axum::{
     Json, Router,
 };
 use rmcp::model::{
-    Annotated, CallToolRequestParams, CallToolResult, Content, GetPromptRequestParams,
-    GetPromptResult, JsonObject, ListPromptsResult, ListResourcesResult, ListToolsResult,
-    PaginatedRequestParams, RawResource, ReadResourceRequestParams, ReadResourceResult,
-    ResourceContents, ServerCapabilities, ServerInfo, Tool,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+    GetPromptRequestParams, GetPromptResponse, JsonObject, ListPromptsResult, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::{
-    session::local::LocalSessionManager, tower::StreamableHttpService, StreamableHttpServerConfig,
+    session::local::LocalSessionManager, tower::StreamableHttpService,
 };
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
@@ -345,18 +345,16 @@ impl ServerHandler for WrappedCliServer {
                 )
             })
             .collect::<Vec<_>>();
-        Ok(ListToolsResult {
-            tools,
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListToolsResult::with_all_items(tools)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> std::result::Result<CallToolResult, McpError> {
+    ) -> std::result::Result<CallToolResponse, McpError> {
         let tool_name: &str = request.name.as_ref();
         let tool = self
             .tool_index
@@ -666,9 +664,9 @@ impl ServerHandler for WrappedCliServer {
         let text = serde_json::to_string_pretty(&payload)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         if timeout || exit_code.unwrap_or(-1) != 0 {
-            Ok(CallToolResult::error(vec![Content::text(text)]))
+            Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into())
         } else {
-            Ok(CallToolResult::success(vec![Content::text(text)]))
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
         }
     }
 
@@ -677,18 +675,16 @@ impl ServerHandler for WrappedCliServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListPromptsResult, McpError> {
-        Ok(ListPromptsResult {
-            prompts: Vec::new(),
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListPromptsResult::with_all_items(Vec::new())
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn get_prompt(
         &self,
         request: GetPromptRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> std::result::Result<GetPromptResult, McpError> {
+    ) -> std::result::Result<GetPromptResponse, McpError> {
         Err(McpError::invalid_params(
             format!(
                 "Wrapped CLI servers do not expose prompts: {}",
@@ -704,30 +700,28 @@ impl ServerHandler for WrappedCliServer {
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListResourcesResult, McpError> {
         let mut resources = Vec::new();
-        resources.push(Annotated::new(
-            RawResource::new(
+        resources.push(
+            Resource::new(
                 "sxmc-wrap://executions".to_string(),
                 "Wrapped execution history".to_string(),
             )
             .with_description("Recent wrapped CLI execution summaries.")
             .with_mime_type("application/json"),
-            None,
-        ));
+        );
         if let Ok(records) = self.execution_records.lock() {
             for record in records.iter().rev() {
                 let id = record["execution_id"].as_u64().unwrap_or(0);
                 let tool = record["tool"].as_str().unwrap_or("wrapped-tool");
-                resources.push(Annotated::new(
-                    RawResource::new(
+                resources.push(
+                    Resource::new(
                         format!("sxmc-wrap://executions/{id}"),
                         format!("Wrapped execution {id} ({tool})"),
                     )
                     .with_description("Detailed wrapped CLI execution payload.")
                     .with_mime_type("application/json"),
-                    None,
-                ));
-                resources.push(Annotated::new(
-                    RawResource::new(
+                );
+                resources.push(
+                    Resource::new(
                         format!("sxmc-wrap://executions/{id}/events"),
                         format!("Wrapped execution {id} event stream ({tool})"),
                     )
@@ -735,22 +729,19 @@ impl ServerHandler for WrappedCliServer {
                         "Captured stdout/stderr/progress events for a wrapped CLI execution.",
                     )
                     .with_mime_type("application/json"),
-                    None,
-                ));
+                );
             }
         }
-        Ok(ListResourcesResult {
-            resources,
-            next_cursor: None,
-            meta: None,
-        })
+        Ok(ListResourcesResult::with_all_items(resources)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> std::result::Result<ReadResourceResult, McpError> {
+    ) -> std::result::Result<ReadResourceResponse, McpError> {
         let uri = request.uri.as_str();
         if uri == "sxmc-wrap://executions" {
             let entries = self
@@ -782,7 +773,10 @@ impl ServerHandler for WrappedCliServer {
                 }))
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
                 uri,
-            )]));
+            )])
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private)
+            .into());
         }
         if let Some(id_text) = uri
             .strip_prefix("sxmc-wrap://executions/")
@@ -825,7 +819,10 @@ impl ServerHandler for WrappedCliServer {
                 }))
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
                 uri,
-            )]));
+            )])
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private)
+            .into());
         }
         if let Some(id_text) = uri.strip_prefix("sxmc-wrap://executions/") {
             let id = id_text.parse::<u64>().map_err(|_| {
@@ -854,7 +851,10 @@ impl ServerHandler for WrappedCliServer {
                 serde_json::to_string_pretty(&payload)
                     .map_err(|e| McpError::internal_error(e.to_string(), None))?,
                 uri,
-            )]));
+            )])
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private)
+            .into());
         }
         Err(McpError::invalid_params(
             format!("Unknown resource: {}", uri),
@@ -941,8 +941,13 @@ pub async fn serve_wrapped_cli_http(
         .map_err(|e| SxmcError::Other(format!("Failed to read local addr: {e}")))?;
     let cancellation_token = CancellationToken::new();
     let auth = Arc::new(HttpAuthConfig::new(required_headers, bearer_token)?);
-    let router =
-        build_wrapped_http_router(server.clone(), cancellation_token.clone(), auth, limits);
+    let router = build_wrapped_http_router(
+        server.clone(),
+        cancellation_token.clone(),
+        auth,
+        limits,
+        local_addr.ip(),
+    );
 
     eprintln!(
         "[sxmc] Wrapped CLI MCP server for '{}' listening at http://{}/mcp",
@@ -980,13 +985,14 @@ fn build_wrapped_http_router(
     cancellation_token: CancellationToken,
     auth: Arc<HttpAuthConfig>,
     limits: HttpServeLimits,
+    bound_ip: std::net::IpAddr,
 ) -> Router {
     let server_for_service = server.clone();
     let service: StreamableHttpService<WrappedCliServer, LocalSessionManager> =
         StreamableHttpService::new(
             move || Ok(server_for_service.clone()),
             Default::default(),
-            StreamableHttpServerConfig::default().with_cancellation_token(cancellation_token),
+            super::mcp_http_config(cancellation_token, bound_ip, limits),
         );
     let health_payload = Arc::new(json!({
         "name": "sxmc-wrap",
@@ -1509,5 +1515,33 @@ fn unique_tool_name(seed: String, used: &mut HashSet<String>) -> String {
             return candidate;
         }
         index += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wrapped_http_router_accepts_proxy_host_and_raised_body_limit() {
+        let profile = serde_json::from_value(json!({"command": "example"})).unwrap();
+        let server =
+            build_wrapped_cli_server("example", &profile, WrappedCliOptions::default()).unwrap();
+        let cancel = CancellationToken::new();
+        let router = build_wrapped_http_router(
+            server,
+            cancel.child_token(),
+            Arc::new(HttpAuthConfig::default()),
+            HttpServeLimits {
+                max_request_body_bytes: 8 * 1024 * 1024,
+                ..Default::default()
+            },
+            std::net::Ipv4Addr::UNSPECIFIED.into(),
+        );
+        let status =
+            super::super::tests::router_init_status(router, "proxy.example:8080", 5 * 1024 * 1024)
+                .await;
+        cancel.cancel();
+        assert_eq!(status, axum::http::StatusCode::OK);
     }
 }

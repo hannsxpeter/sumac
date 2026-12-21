@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 import json
+import os
 import sys
 
 
 STATE = {}
+# Some older servers exit immediately on any message before initialize.
+expected_startup = os.environ.get("SXMC_TEST_EXPECT_STARTUP", "").split()
 
 
 def send(message):
@@ -47,6 +50,9 @@ for raw in sys.stdin:
     method = message.get("method")
     msg_id = message.get("id")
     params = message.get("params") or {}
+
+    if expected_startup and method != expected_startup.pop(0):
+        sys.exit("Unexpected MCP startup sequence")
 
     if method == "initialize":
         send(
