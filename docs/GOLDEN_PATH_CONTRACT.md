@@ -11,7 +11,7 @@ moving orchestration out of `src/main.rs`.
 Read it together with:
 
 - [PRODUCT_CONTRACT.md](PRODUCT_CONTRACT.md) for the wider shipped support boundary
-- [STABILITY.md](STABILITY.md) for the `1.x` compatibility rules
+- [STABILITY.md](STABILITY.md) for the `2.x` compatibility rules
 - [VALIDATION.md](VALIDATION.md) for the rewrite parity and release checks
 
 ## Scope
@@ -26,7 +26,7 @@ Across these commands, Phase 1 treats the following as contract-level behavior:
 
 - command names and primary aliases stay stable
 - `--root`, `--global`, and `--local` preserve install-scope semantics
-- stable machine-readable top-level fields stay additive within `1.x`
+- stable machine-readable top-level fields stay additive within `2.x`
 - generated host artifacts and `.sxmc` state/profile behavior stay intact
 - stdout/stderr and exit behavior do not silently drift during migration
 
@@ -49,7 +49,7 @@ Across these commands, Phase 1 treats the following as contract-level behavior:
 
 ### Machine-Readable Stability
 
-For the structured outputs covered here, top-level shapes are stable in `1.x`
+For the structured outputs covered here, top-level shapes are stable in `2.x`
 and should evolve additively.
 
 ### Generated Artifacts
@@ -219,7 +219,7 @@ Additional stable conditional sections:
   surfaces, not best-effort decorations
 - `status --global` reports user-level target paths and global state locations
 - `status --health --exit-code` is a CI-friendly gate and should not silently
-  change its exit semantics inside `1.x`
+  change its exit semantics inside `2.x`
 
 ## sync
 

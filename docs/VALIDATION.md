@@ -27,7 +27,7 @@ Optional real-world MCP pass when Node and network are available:
 bash scripts/smoke_real_world_mcps.sh target/debug/sxmc
 ```
 
-For `1.x` readiness, also confirm that:
+Check the following before shipping a `2.x` release.
 
 - [PRODUCT_CONTRACT.md](PRODUCT_CONTRACT.md) still matches the shipped support boundary
 - [GOLDEN_PATH_CONTRACT.md](GOLDEN_PATH_CONTRACT.md) still matches the
@@ -127,7 +127,7 @@ same smaller discovery-delivery and local fixture MCP smoke paths.
 The practical support boundary is defined in
 [`PRODUCT_CONTRACT.md`](PRODUCT_CONTRACT.md).
 
-The intended `1.x` stability rules are summarized in
+The `2.x` stability rules are summarized in
 [`STABILITY.md`](STABILITY.md).
 
 For a compact cross-platform view of what is covered where, see

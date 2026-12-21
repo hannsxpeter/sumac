@@ -17,7 +17,7 @@ and reports zero failures. An agent reading that result could give the all clear
 even though the billing export failed.
 
 Try the [example](tests/fixtures/failed-jobs) from a checkout with Python 3 and
-Sumac 1.2 installed. Both runs use the same two jobs.
+Sumac 1.2 or later installed. Both runs use the same two jobs.
 
 ```bash
 cd tests/fixtures/failed-jobs
@@ -61,7 +61,7 @@ sxmc sync --root . --apply
 ## Install
 
 ```bash
-cargo install sxmc
+cargo install sxmc --locked
 ```
 
 Other channels:
@@ -197,11 +197,22 @@ sxmc completions bash > ~/.local/share/bash-completion/completions/sxmc
 
 The current validation docs capture the real-world comparison set, token/turn estimates, and hidden retry-cost analysis.
 
-## Stable `1.x`
+## Upgrading to Sumac 2
 
-The product name is **Sumac**. The command stays **`sxmc`**.
+The CLI still uses `initialize` by default. Sumac 2 servers also accept
+stateless MCP discovery. To try it from a checkout with Sumac 2 on your PATH,
+run
 
-The maintained support boundary for the stable `1.x` line is:
+```bash
+SXMC_MCP_LIFECYCLE=auto sxmc stdio '["sxmc","serve","--paths","tests/fixtures"]' --list
+```
+
+The major version reflects a breaking change for Rust callers. The MCP
+clients now return `Option<ServerPeerInfo>` from `server_info()`, and the
+server can omit its implementation details. See the [migration guide](docs/USAGE.md#upgrading-from-1x)
+for Rust examples, task metadata changes, and reverse proxy configuration.
+
+## Stable `2.x` workflows
 
 - stable onboarding and maintenance commands:
   - `sxmc setup`
@@ -295,7 +306,7 @@ sxmc check --root "tests/fixtures/failed-jobs" --format json
 - [Operations](docs/OPERATIONS.md): hosting, release process, branch policy, distribution
 - [Validation](docs/VALIDATION.md): tests, smoke checks, compatibility, token/turn findings
 - [Product Contract](docs/PRODUCT_CONTRACT.md): explicit support boundary
-- [Stability](docs/STABILITY.md): what `1.0.0` will promise, what evolves additively, and what remains out of scope
+- [Stability](docs/STABILITY.md) covers command compatibility, additive changes and support limits.
 - [Compatibility Matrix](docs/COMPATIBILITY_MATRIX.md): cross-platform lanes and `CLI -> AI` host coverage
 
 ## Development

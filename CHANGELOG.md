@@ -6,17 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+The public Rust API changes in this release require a major version bump.
+See [Upgrading from 1.x](docs/USAGE.md#upgrading-from-1x).
+
 ### Added
 
 - MCP servers accept stateless discovery over stdio and streamable HTTP.
   Clients can opt in with `SXMC_MCP_LIFECYCLE=auto`. The default first
   request remains `initialize` for compatibility with older servers.
 
-### Changed
+### Breaking changes
 
-- Sumac now uses `rmcp` 3. Rust callers that use the SDK types directly
-  need to update their imports and handle `ServerPeerInfo` from the MCP
-  clients' `server_info()` methods.
+- Sumac now uses `rmcp` 3. Both MCP clients return `Option<ServerPeerInfo>`
+  from `server_info()`. The `summarize_server_info` helper now takes
+  `Option<&ServerPeerInfo>`. The peer's implementation details are optional.
 - Tool summaries return `null` for `execution` because the SDK no longer
   exposes the legacy per-tool task hint. In server summaries,
   `capabilities.tasks` now reflects the MCP tasks extension. A server that
@@ -1032,6 +1037,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Tool name extraction for multi-dot filenames
 - API auth flow alignment with CLI docs
 
+[Unreleased]: https://github.com/hannsxpeter/sumac/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/hannsxpeter/sumac/compare/v1.2.0...v2.0.0
 [0.1.1]: https://github.com/hannsxpeter/sumac/compare/v0.1.0...v0.1.1
 [0.1.2]: https://github.com/hannsxpeter/sumac/compare/v0.1.1...v0.1.2
 [0.1.3]: https://github.com/hannsxpeter/sumac/compare/v0.1.2...v0.1.3

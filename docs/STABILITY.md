@@ -1,6 +1,6 @@
 # Stability Guide
 
-This document defines what the `1.x` line means for Sumac (`sxmc`) users.
+This document defines what the `2.x` line means for Sumac (`sxmc`) users.
 
 Read it together with:
 
@@ -8,10 +8,12 @@ Read it together with:
 - [USAGE.md](USAGE.md) for the canonical daily workflows
 - [VALIDATION.md](VALIDATION.md) for the release bar and current validation pass
 
-## What `1.0.0` Means
+## What changed in 2.0.0
 
-For Sumac, `1.0.0` is not a promise that every possible integration is perfect.
-It is a promise that the core user workflow is stable enough to depend on:
+The MCP upgrade changes public Rust types. See the [migration guide](USAGE.md#upgrading-from-1x)
+for details on the Rust API, task reporting and HTTP proxy settings.
+
+The core CLI workflow stays the same.
 
 1. discover or inspect a tool or surface
 2. onboard it into AI host artifacts or MCP
@@ -20,7 +22,7 @@ It is a promise that the core user workflow is stable enough to depend on:
 
 ## Stable Commands
 
-These command families are the stable product spine for the `1.x` line:
+The following command families remain stable in `2.x`.
 
 - `sxmc check`
 - `sxmc inspect diff`
@@ -61,7 +63,7 @@ For these outputs, Sumac should prefer:
 
 ## Additive Evolution Rules
 
-These changes are acceptable within the `1.x` line:
+The following changes are compatible with `2.x`.
 
 - adding new JSON fields
 - adding new optional host support
@@ -101,9 +103,9 @@ setup -> add -> status -> sync
 If that loop regresses, it should be treated as a product-level bug, not just a
 feature-specific issue.
 
-## `1.x` Maintenance Discipline
+## `2.x` Maintenance Discipline
 
-For the stable `1.x` line, maintainers should default to:
+Use these guidelines when maintaining `2.x`.
 
 - additive changes over destructive ones
 - preserving the established machine-readable shapes for:
@@ -123,9 +125,9 @@ In practice that means:
 - prefer aliases over command/flag churn
 - prefer explicit migration notes over silent behavior changes
 
-## Release Bar For `1.x`
+## Release Bar For `2.x`
 
-Before shipping a `1.x` release, we should be able to say:
+Verify each item before shipping a `2.x` release.
 
 - the support boundary in [PRODUCT_CONTRACT.md](PRODUCT_CONTRACT.md) still matches the product
 - the stable workflows in [USAGE.md](USAGE.md) still work as documented

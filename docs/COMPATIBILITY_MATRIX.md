@@ -1,6 +1,6 @@
 # Compatibility Matrix
 
-This matrix summarizes the maintained `1.x` validation lanes for Sumac
+This matrix summarizes the maintained `2.x` validation lanes for Sumac
 (`sxmc`).
 
 ## Core Product Paths
