@@ -1,7 +1,7 @@
 use clap::ValueEnum;
 use rmcp::model::{
-    CallToolResult, GetPromptResult, Prompt, PromptMessageContent, PromptMessageRole,
-    ReadResourceResult, Resource, ResourceContents, ServerInfo, Tool,
+    CallToolResult, GetPromptResult, Prompt, ReadResourceResult, Resource, ResourceContents, Role,
+    ServerPeerInfo, Tool,
 };
 use serde_json::{json, Map, Value};
 use std::io::IsTerminal;
@@ -59,7 +59,7 @@ pub fn format_tool_result(result: &CallToolResult, pretty: bool) -> String {
     let texts: Vec<String> = result
         .content
         .iter()
-        .filter_map(|c| c.raw.as_text().map(|t| t.text.clone()))
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
         .collect();
 
     let output = texts.join("\n");
@@ -85,8 +85,8 @@ pub fn format_prompt_result(result: &GetPromptResult, pretty: bool) -> String {
 
     if result.messages.len() == 1 {
         if let Some(message) = result.messages.first() {
-            if let PromptMessageContent::Text { text } = &message.content {
-                return text.clone();
+            if let Some(text) = message.content.as_text() {
+                return text.text.clone();
             }
         }
     }
@@ -96,12 +96,12 @@ pub fn format_prompt_result(result: &GetPromptResult, pretty: bool) -> String {
         .iter()
         .map(|message| {
             let role = match message.role {
-                PromptMessageRole::User => "user",
-                PromptMessageRole::Assistant => "assistant",
+                Role::User => "user",
+                Role::Assistant => "assistant",
             };
-            let content = match &message.content {
-                PromptMessageContent::Text { text } => text.clone(),
-                _ => serde_json::to_string_pretty(&message.content).unwrap_or_else(|_| {
+            let content = match message.content.as_text() {
+                Some(text) => text.text.clone(),
+                None => serde_json::to_string_pretty(&message.content).unwrap_or_else(|_| {
                     serde_json::to_string(&message.content).unwrap_or_default()
                 }),
             };
@@ -125,6 +125,7 @@ pub fn format_resource_result(result: &ReadResourceResult, pretty: bool) -> Stri
         .map(|content| match content {
             ResourceContents::TextResourceContents { text, .. } => text.clone(),
             ResourceContents::BlobResourceContents { blob, .. } => blob.clone(),
+            _ => serde_json::to_string(content).unwrap_or_default(),
         })
         .collect();
 
@@ -298,14 +299,14 @@ pub fn format_tool_detail(
     lines.join("\n")
 }
 
-pub fn summarize_server_info(server_info: Option<&ServerInfo>) -> Value {
+pub fn summarize_server_info(server_info: Option<&ServerPeerInfo>) -> Value {
     match server_info {
         Some(info) => json!({
             "protocol_version": info.protocol_version.to_string(),
             "server": {
-                "name": info.server_info.name,
-                "version": info.server_info.version,
-                "title": info.server_info.title,
+                "name": info.server_info.as_ref().map(|server| &server.name),
+                "version": info.server_info.as_ref().map(|server| &server.version),
+                "title": info.server_info.as_ref().and_then(|server| server.title.as_ref()),
             },
             "instructions": info.instructions,
             "capabilities": {
@@ -314,7 +315,7 @@ pub fn summarize_server_info(server_info: Option<&ServerInfo>) -> Value {
                 "resources": info.capabilities.resources.is_some(),
                 "logging": info.capabilities.logging.is_some(),
                 "completions": info.capabilities.completions.is_some(),
-                "tasks": info.capabilities.tasks.is_some(),
+                "tasks": info.capabilities.supports_tasks(),
                 "extensions": info.capabilities.extensions.is_some(),
             }
         }),
@@ -369,9 +370,8 @@ pub fn summarize_tool(tool: &Tool) -> Value {
             "idempotent": annotations.idempotent_hint,
             "open_world": annotations.open_world_hint,
         })),
-        "execution": tool.execution.as_ref().map(|execution| json!({
-            "task_support": execution.task_support.map(|support| format!("{:?}", support).to_lowercase()),
-        })),
+        // rmcp 3 removed per-tool execution hints. Keep the JSON field for consumers.
+        "execution": Value::Null,
         "input_schema": Value::Object((*tool.input_schema).clone()),
         "output_schema": tool
             .output_schema
@@ -411,9 +411,8 @@ pub fn summarize_tool_brief(tool: &Tool) -> Value {
             "idempotent": annotations.idempotent_hint,
             "open_world": annotations.open_world_hint,
         })),
-        "execution": tool.execution.as_ref().map(|execution| json!({
-            "task_support": execution.task_support.map(|support| format!("{:?}", support).to_lowercase()),
-        })),
+        // rmcp 3 removed per-tool execution hints. Keep the JSON field for consumers.
+        "execution": Value::Null,
     })
 }
 

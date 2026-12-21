@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- MCP servers accept stateless discovery over stdio and streamable HTTP.
+  Clients can opt in with `SXMC_MCP_LIFECYCLE=auto`. The default first
+  request remains `initialize` for compatibility with older servers.
+
+### Changed
+
+- Sumac now uses `rmcp` 3. Rust callers that use the SDK types directly
+  need to update their imports and handle `ServerPeerInfo` from the MCP
+  clients' `server_info()` methods.
+- Tool summaries return `null` for `execution` because the SDK no longer
+  exposes the legacy per-tool task hint. In server summaries,
+  `capabilities.tasks` now reflects the MCP tasks extension. A server that
+  advertises only the older task capability will appear as `false`.
+- Loopback HTTP listeners check the `Host` header for MCP requests. See
+  the [proxy configuration notes](docs/OPERATIONS.md#hosted-mcp).
+
 ## [1.2.0] - 2026-12-21
 
 ### Added

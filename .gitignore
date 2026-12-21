@@ -1,3 +1,5 @@
 /target
 /packaging/npm/vendor
 /packaging/npm/node_modules
+.DS_Store
+.claude/

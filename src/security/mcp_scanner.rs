@@ -33,7 +33,7 @@ pub fn scan_tool_response(
     let texts: Vec<String> = result
         .content
         .iter()
-        .filter_map(|c| c.raw.as_text().map(|t| t.text.clone()))
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
         .collect();
 
     let combined = texts.join("\n");

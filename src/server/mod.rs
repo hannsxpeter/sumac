@@ -8,6 +8,7 @@ mod wrap;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
@@ -23,9 +24,9 @@ use axum::{
 };
 use notify::{Config as NotifyConfig, RecommendedWatcher, RecursiveMode, Watcher};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, GetPromptRequestParams, GetPromptResult,
+    CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse,
     ListPromptsResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ReadResourceRequestParams, ReadResourceResult, ServerInfo,
+    ReadResourceRequestParams, ReadResourceResponse, ServerInfo,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::{
@@ -298,15 +299,24 @@ pub async fn serve_stdio(
     Ok(())
 }
 
-fn build_streamable_http_service(
-    server: ReloadableSkillsServer,
+fn mcp_http_config(
     cancellation_token: CancellationToken,
-) -> StreamableHttpService<ReloadableSkillsServer, LocalSessionManager> {
-    StreamableHttpService::new(
-        move || Ok(server.clone()),
-        Default::default(),
-        StreamableHttpServerConfig::default().with_cancellation_token(cancellation_token),
-    )
+    bound_ip: IpAddr,
+    limits: HttpServeLimits,
+) -> StreamableHttpServerConfig {
+    let mut config = StreamableHttpServerConfig::default()
+        .with_cancellation_token(cancellation_token)
+        .with_max_request_body_bytes(limits.max_request_body_bytes);
+    // Public listeners accept the proxy's forwarded Host. On loopback, keep
+    // the SDK's local allowlist and include the actual address we bound.
+    if !bound_ip.to_canonical().is_loopback() {
+        return config.disable_allowed_hosts();
+    }
+    let host = bound_ip.to_string();
+    if !config.allowed_hosts.contains(&host) {
+        config.allowed_hosts.push(host);
+    }
+    config
 }
 
 fn build_http_router(
@@ -315,8 +325,14 @@ fn build_http_router(
     auth: Arc<HttpAuthConfig>,
     inventory: Arc<RwLock<SkillInventorySummary>>,
     limits: HttpServeLimits,
+    bound_ip: IpAddr,
 ) -> Router {
-    let service = build_streamable_http_service(server, cancellation_token);
+    let service: StreamableHttpService<ReloadableSkillsServer, LocalSessionManager> =
+        StreamableHttpService::new(
+            move || Ok(server.clone()),
+            Default::default(),
+            mcp_http_config(cancellation_token, bound_ip, limits),
+        );
     let info = Arc::new(HttpServerInfo {
         auth_enabled: !auth.is_empty(),
         auth_schemes: auth.schemes.clone(),
@@ -399,6 +415,7 @@ pub async fn serve_http(
         Arc::new(auth),
         inventory,
         limits,
+        local_addr.ip(),
     );
 
     eprintln!(
@@ -473,7 +490,7 @@ impl ServerHandler for ReloadableSkillsServer {
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> std::result::Result<CallToolResult, McpError> {
+    ) -> std::result::Result<CallToolResponse, McpError> {
         self.snapshot().call_tool(request, context).await
     }
 
@@ -489,7 +506,7 @@ impl ServerHandler for ReloadableSkillsServer {
         &self,
         request: GetPromptRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> std::result::Result<GetPromptResult, McpError> {
+    ) -> std::result::Result<GetPromptResponse, McpError> {
         self.snapshot().get_prompt(request, context).await
     }
 
@@ -505,7 +522,7 @@ impl ServerHandler for ReloadableSkillsServer {
         &self,
         request: ReadResourceRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> std::result::Result<ReadResourceResult, McpError> {
+    ) -> std::result::Result<ReadResourceResponse, McpError> {
         self.snapshot().read_resource(request, context).await
     }
 }
@@ -787,6 +804,20 @@ mod tests {
     use tempfile::TempDir;
 
     fn test_http_router(cancel: &CancellationToken, auth: Arc<HttpAuthConfig>) -> Router {
+        http_router_for_bind(
+            cancel,
+            auth,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            HttpServeLimits::default(),
+        )
+    }
+
+    fn http_router_for_bind(
+        cancel: &CancellationToken,
+        auth: Arc<HttpAuthConfig>,
+        bound_ip: IpAddr,
+        limits: HttpServeLimits,
+    ) -> Router {
         let paths = vec![PathBuf::from("tests/fixtures")];
         let inventory = Arc::new(RwLock::new(summarize_inputs_with_manifests(
             &paths,
@@ -799,8 +830,92 @@ mod tests {
             cancel.child_token(),
             auth,
             inventory,
-            HttpServeLimits::default(),
+            limits,
+            bound_ip,
         )
+    }
+
+    async fn mcp_init_status(bound_ip: &str, host: &str, padding: usize) -> StatusCode {
+        // Exercise the real router in memory without binding any public socket.
+        let cancel = CancellationToken::new();
+        let router = http_router_for_bind(
+            &cancel,
+            Arc::new(HttpAuthConfig::default()),
+            bound_ip.parse().unwrap(),
+            HttpServeLimits {
+                max_request_body_bytes: 8 * 1024 * 1024,
+                ..Default::default()
+            },
+        );
+        let status = router_init_status(router, host, padding).await;
+        cancel.cancel();
+        status
+    }
+
+    pub(super) async fn router_init_status(
+        router: Router,
+        host: &str,
+        padding: usize,
+    ) -> StatusCode {
+        use tower::ServiceExt;
+
+        let mut body = serde_json::json!({
+            "jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}
+        }).to_string();
+        body.push_str(&" ".repeat(padding));
+        let request = Request::post("/mcp")
+            .header(header::HOST, host)
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_LENGTH, body.len())
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(10), router.oneshot(request))
+            .await
+            .expect("MCP initialize timed out")
+            .unwrap();
+        response.status()
+    }
+
+    #[tokio::test]
+    async fn mcp_http_config_remote_hosts() {
+        for ip in ["0.0.0.0", "192.0.2.1", "::"] {
+            assert_eq!(
+                mcp_init_status(ip, "proxy.example:8080", 0).await,
+                StatusCode::OK
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_http_config_loopback_hosts() {
+        for ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2"] {
+            assert_eq!(
+                mcp_init_status(ip, "proxy.example", 0).await,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                mcp_init_status(ip, "localhost:8080", 0).await,
+                StatusCode::OK
+            );
+        }
+        assert_eq!(
+            mcp_init_status("127.0.0.2", "127.0.0.2:8080", 0).await,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_http_config_raised_body_limit() {
+        assert_eq!(
+            mcp_init_status("127.0.0.1", "localhost", 5 * 1024 * 1024).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            mcp_init_status("127.0.0.1", "localhost", 8 * 1024 * 1024).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
     }
 
     #[tokio::test]
@@ -840,6 +955,119 @@ mod tests {
 
         cancel.cancel();
         handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_streamable_http_server_supports_stateless_discovery() {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let cancel = CancellationToken::new();
+            let router = test_http_router(&cancel, Arc::new(HttpAuthConfig::default()));
+
+            let handle = tokio::spawn({
+                let cancel = cancel.clone();
+                async move {
+                    let _ = axum::serve(listener, router)
+                        .with_graceful_shutdown(async move {
+                            cancel.cancelled_owned().await;
+                        })
+                        .await;
+                }
+            });
+
+            let response = reqwest::Client::new()
+                .post(format!("http://{addr}/mcp"))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "server/discover")
+                .json(&serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "server/discover",
+                    "params": {"_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                        "io.modelcontextprotocol/clientInfo": {"name":"test","version":"1.0"}
+                    }}
+                }))
+                .send()
+                .await
+                .unwrap();
+
+            let status = response.status();
+            let has_session = response.headers().get("mcp-session-id").is_some();
+            let body = response.text().await.unwrap();
+            assert_eq!(status, StatusCode::OK, "unexpected response: {body}");
+            assert!(!has_session);
+            assert!(body.contains("2026-07-28"));
+            assert!(body.contains("resultType"));
+
+            cancel.cancel();
+            handle.await.unwrap();
+        })
+        .await
+        .expect("MCP handshake and shutdown timed out");
+    }
+
+    async fn assert_stdio_protocol_era(mode: rmcp::ClientLifecycleMode, modern: bool) {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            use rmcp::{ClientServiceExt, ServiceExt};
+
+            let server = ReloadableSkillsServer::new(
+                build_server(&[PathBuf::from("tests/fixtures")], &[], &[]).unwrap(),
+            );
+            let (server_transport, client_transport) = tokio::io::duplex(8192);
+            let server_task = tokio::spawn(async move {
+                server
+                    .serve(server_transport)
+                    .await
+                    .expect("server should negotiate one MCP era")
+            });
+            let client =
+                ().serve_with_lifecycle(client_transport, mode)
+                    .await
+                    .expect("client should negotiate MCP lifecycle");
+            let peer = client.peer_info().expect("server information");
+            if modern {
+                assert_eq!(
+                    peer.protocol_version,
+                    rmcp::model::ProtocolVersion::V_2026_07_28
+                );
+            } else {
+                assert!(peer.protocol_version < rmcp::model::ProtocolVersion::V_2026_07_28);
+            }
+            assert!(client
+                .list_tools(None)
+                .await
+                .unwrap()
+                .tools
+                .iter()
+                .any(|tool| tool.name == "get_available_skills"));
+
+            client.cancel().await.unwrap();
+            let server = server_task.await.unwrap();
+            server.cancel().await.unwrap();
+        })
+        .await
+        .expect("MCP handshake and shutdown timed out");
+    }
+
+    #[tokio::test]
+    async fn test_stdio_server_supports_stateless_discovery() {
+        assert_stdio_protocol_era(
+            rmcp::ClientLifecycleMode::Discover {
+                preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+            },
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_stdio_server_preserves_legacy_initialize() {
+        assert_stdio_protocol_era(rmcp::ClientLifecycleMode::Initialize, false).await;
     }
 
     #[tokio::test]

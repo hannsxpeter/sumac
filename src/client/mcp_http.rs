@@ -5,9 +5,9 @@ use rmcp::service::RunningService;
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
-use rmcp::{RoleClient, ServiceExt};
+use rmcp::{ClientServiceExt, RoleClient};
 
-use crate::client::build_call_tool_params;
+use crate::client::{build_call_tool_params, mcp_client_lifecycle};
 use crate::error::{Result, SxmcError};
 
 /// A client connected to an MCP server over HTTP (streamable HTTP transport).
@@ -22,6 +22,7 @@ impl HttpClient {
         headers: &[(String, String)],
         timeout: Option<Duration>,
     ) -> Result<Self> {
+        let lifecycle = mcp_client_lifecycle()?;
         let config = StreamableHttpClientTransportConfig::with_uri(url);
 
         let mut header_map = reqwest::header::HeaderMap::new();
@@ -45,9 +46,9 @@ impl HttpClient {
         let transport = StreamableHttpClientTransport::with_client(client, config);
 
         let service: RunningService<RoleClient, ()> = ()
-            .serve(transport)
+            .serve_with_lifecycle(transport, lifecycle)
             .await
-            .map_err(|e| SxmcError::McpError(format!("Failed to connect: {}", e)))?;
+            .map_err(|e| SxmcError::McpError(format!("Failed to negotiate MCP session: {}", e)))?;
 
         Ok(Self { service })
     }
@@ -109,9 +110,9 @@ impl HttpClient {
         Ok(result)
     }
 
-    /// Return negotiated MCP server information from the initialization handshake.
-    pub fn server_info(&self) -> Option<ServerInfo> {
-        self.service.peer_info().cloned()
+    /// Return negotiated MCP server information from the lifecycle handshake.
+    pub fn server_info(&self) -> Option<ServerPeerInfo> {
+        self.service.peer_info().map(|info| (*info).clone())
     }
 
     pub async fn read_resource(&self, uri: &str) -> Result<ReadResourceResult> {

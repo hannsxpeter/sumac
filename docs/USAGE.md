@@ -141,6 +141,22 @@ skills that Sumac can refresh with `sxmc skills update`.
 
 ## Use MCP From The CLI
 
+By default, Sumac clients send `initialize` first. This also works with older
+servers that close the connection if they receive an unfamiliar first request.
+Sumac servers accept both `initialize` and stateless `server/discover`.
+
+To try discovery with a compatible server, set `SXMC_MCP_LIFECYCLE=auto` for
+the client command. From a checkout with the current build on your PATH, run
+
+```bash
+SXMC_MCP_LIFECYCLE=auto sxmc stdio '["sxmc","serve","--paths","tests/fixtures"]' --list
+```
+
+In this mode the client tries `server/discover` first. It falls back to
+`initialize` when the server replies with JSON-RPC method not found (`-32601`).
+If the server closes the connection instead, unset the variable or set it to
+`initialize`. Sumac does not restart the server to retry discovery.
+
 Ad hoc stdio bridge:
 
 ```bash

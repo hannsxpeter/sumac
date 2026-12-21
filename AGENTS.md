@@ -23,6 +23,12 @@ High-confidence subcommands:
 - `mcp`: Use baked MCP connections in a token-efficient, mcp-cli-style workflow
 <!-- sxmc:end cli-ai:portable -->
 
+## CLI startup in Claude Code
+
+Run `sxmc --help` first and `sxmc serve --help` when setting up the MCP server.
+For nested command groups, inspect the installed tool with
+`sxmc inspect cli <tool> --depth 2 --format json-pretty` before choosing a subcommand.
+
 ## Project Rules
 
 - Language/Edition: Rust 2021 (`Cargo.toml`, `Cargo.lock`).
