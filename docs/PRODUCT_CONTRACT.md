@@ -127,7 +127,7 @@ These machine-readable surfaces are part of the promised product contract:
 
 Contract rules for these outputs:
 
-- top-level shapes should remain stable within the `1.x` line
+- top-level shapes should remain stable within the `2.x` line
 - new fields should be added additively rather than replacing old ones
 - stable exit-code behavior should not drift silently
 - recovery guidance should become more specific over time, not disappear

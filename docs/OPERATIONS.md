@@ -83,9 +83,9 @@ Cross-platform release confidence:
 - Windows CI still validates `doctor`, compact inspection, and cache stats
   through PowerShell JSON checks in addition to `cargo test`
 
-## `1.x` Release Semantics
+## `2.x` Release Semantics
 
-For the `1.x` line, release notes should distinguish clearly between:
+Release notes for `2.x` should distinguish among these categories.
 
 - stable workflow commitments
   - onboarding with `setup` and `add`
@@ -102,9 +102,9 @@ For the `1.x` line, release notes should distinguish clearly between:
 That keeps Sumac honest: stable where it matters, still improving where
 inference and ecosystem breadth naturally evolve.
 
-## `1.x` Maintenance Discipline
+## `2.x` Maintenance Discipline
 
-For day-to-day `1.x` work:
+Use these guidelines when maintaining `2.x`.
 
 - prefer additive changes over breaking rewrites
 - protect the established JSON contracts for:
@@ -129,7 +129,7 @@ Current distribution channels:
 The canonical install path remains:
 
 ```bash
-cargo install sxmc
+cargo install sxmc --locked
 ```
 
 ## Maintenance Notes

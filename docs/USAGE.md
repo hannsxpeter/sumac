@@ -24,7 +24,7 @@ captured in [GOLDEN_PATH_CONTRACT.md](GOLDEN_PATH_CONTRACT.md).
 Install from crates.io:
 
 ```bash
-cargo install sxmc
+cargo install sxmc --locked
 ```
 
 Or build from source:
@@ -36,6 +36,40 @@ cargo build --release
 ```
 
 Prebuilt release archives and checksums are published on GitHub Releases.
+
+## Upgrading from 1.x
+
+Sumac 2.0.0 keeps the CLI commands and default MCP handshake from 1.2.0.
+The major version change reflects a breaking change to the public Rust API.
+
+- **MCP clients.** Leave `SXMC_MCP_LIFECYCLE` unset to send `initialize` first.
+  Set it to `auto` to try `server/discover` first. The client falls back to
+  `initialize` on JSON-RPC method not found (`-32601`). If an older server
+  closes the connection, use the default. See [MCP examples](#use-mcp-from-the-cli).
+- **HTTP proxies.** When forwarding to a loopback listener, set the upstream
+  `Host` header to the local address, such as `127.0.0.1:8000`. A public
+  hostname can cause a 403 on `/mcp` even when `/healthz` succeeds.
+- **JSON consumers.** Tool summaries now report `execution` as `null`.
+  Server summaries use the MCP tasks extension for `capabilities.tasks`.
+  Servers advertising only the legacy task capability report `false`.
+- **Rust callers.** Update direct SDK dependencies to `rmcp` 3. Sumac 2.0.0
+  was tested with `rmcp` 3.1.2. Both `StdioClient::server_info()` and
+  `HttpClient::server_info()` now return `Option<ServerPeerInfo>` in place
+  of `Option<ServerInfo>`. Import `rmcp::model::ServerPeerInfo` and handle
+  its optional `server_info` field before reading the implementation name
+  or version. Pass `peer.as_ref()` to `sxmc::output::summarize_server_info`
+  when `peer` is the value returned by either client.
+
+A Rust caller can use `?` to handle a missing peer and `map` to handle a
+peer that omitted its implementation details.
+
+```rust
+use sxmc::client::mcp_stdio::StdioClient;
+
+pub fn peer_name(client: &StdioClient) -> Option<String> {
+    client.server_info()?.server_info.map(|info| info.name)
+}
+```
 
 ## Stable First-Run Workflow
 

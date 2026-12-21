@@ -4,6 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
+| 2.x     | Yes       |
 | 0.2.x   | Yes       |
 | 0.1.x   | No        |
 

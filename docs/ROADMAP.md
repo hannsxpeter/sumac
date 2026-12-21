@@ -119,6 +119,6 @@ direction changes:
 - “The stable onboarding and maintenance workflow remains predictable across `1.x`.”
 - “We can tell what our AI environment knows, what is stale, and how to fix it.”
 
-As of the current `1.0.x` line, the scoped items above are implemented. Future
+The `1.0.x` releases implemented the scoped items above. Future
 roadmap updates should add new work explicitly instead of silently extending
 this completed wave.

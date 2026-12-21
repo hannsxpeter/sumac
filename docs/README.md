@@ -15,5 +15,5 @@ Additional documentation for Sumac (`sxmc`) developers and maintainers.
 | [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md) | Compact history of major validation milestones before and through `1.0.0` |
 | [PRODUCT_CONTRACT.md](PRODUCT_CONTRACT.md) | Explicit support boundary: what Sumac guarantees, degrades gracefully, or leaves out of scope |
 | [GOLDEN_PATH_CONTRACT.md](GOLDEN_PATH_CONTRACT.md) | Rewrite baseline for the maintained `setup -> add -> status -> sync` lifecycle |
-| [STABILITY.md](STABILITY.md) | Stable `1.x` contract: stable commands, additive JSON rules, and what remains best-effort |
+| [STABILITY.md](STABILITY.md) | Stable commands, additive JSON rules and best-effort behavior in `2.x` |
 | [TEST_SCRIPT_GUIDE.md](TEST_SCRIPT_GUIDE.md) | Guide to the test script: architecture, sections, how to run on other platforms |
