@@ -44,7 +44,7 @@ impl DiffOutputFormat {
 #[command(
     name = "sxmc",
     version,
-    about = "Sumac — bring out what your tools can do (Skills × MCP × CLI)"
+    about = "Sumac helps AI agents verify workflow results and detect CLI changes"
 )]
 pub struct Cli {
     #[command(subcommand)]

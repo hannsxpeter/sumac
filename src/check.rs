@@ -10,11 +10,13 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use clap::ValueEnum;
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
 /// Default per-check execution timeout in seconds.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
@@ -472,7 +474,23 @@ fn parse_strict_json(bytes: &[u8]) -> std::result::Result<Value, String> {
 
 /// Runs `sxmc check` from CLI options, prints the report, and returns the exit code (`0`, `1`, or `2`).
 pub async fn run_cli(config: CheckRunConfig) -> i32 {
-    let report = execute_checks(&config).await;
+    // Register before launching any isolated check. Library callers of
+    // execute_checks retain their own process signal policy.
+    let stop = CancellationToken::new();
+    let suite = execute_suite(&config, &stop);
+    tokio::pin!(suite);
+    let report = tokio::select! {
+        biased;
+        signal = interrupt() => {
+            if let Err(err) = signal {
+                eprintln!("could not monitor interrupts: {err}");
+                return 2;
+            }
+            stop.cancel();
+            suite.await
+        }
+        result = &mut suite => result,
+    };
     match config.format {
         CheckOutputFormat::Json => {
             let rendered = serde_json::to_string(&report).unwrap_or_else(|err| {
@@ -490,8 +508,50 @@ pub async fn run_cli(config: CheckRunConfig) -> i32 {
     report.exit_code
 }
 
+#[cfg(unix)]
+fn hangup_ignored() -> io::Result<bool> {
+    use nix::libc;
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null action only queries the disposition. The kernel writes
+    // the old action to our buffer on success.
+    if unsafe { libc::sigaction(libc::SIGHUP, std::ptr::null(), action.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: sigaction succeeded and initialized the handler field.
+    Ok(unsafe { (*action.as_ptr()).sa_sigaction } == libc::SIG_IGN)
+}
+
+#[cfg(unix)]
+async fn interrupt() -> io::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    // nohup passes SIG_IGN through exec. Registering a listener would undo it.
+    let mut hangup = (!hangup_ignored()?)
+        .then(|| signal(SignalKind::hangup()))
+        .transpose()?;
+    tokio::select! {
+        _ = interrupt.recv() => Ok(()),
+        _ = terminate.recv() => Ok(()),
+        _ = async {
+            if let Some(listener) = &mut hangup {
+                listener.recv().await;
+            }
+        }, if hangup.is_some() => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn interrupt() -> io::Result<()> {
+    tokio::signal::ctrl_c().await
+}
+
 /// Validates inputs and executes all checks sequentially.
 pub async fn execute_checks(config: &CheckRunConfig) -> CheckReport {
+    execute_suite(config, &CancellationToken::new()).await
+}
+
+async fn execute_suite(config: &CheckRunConfig, stop: &CancellationToken) -> CheckReport {
     let initial_manifest_display = config
         .manifest
         .as_ref()
@@ -551,15 +611,21 @@ pub async fn execute_checks(config: &CheckRunConfig) -> CheckReport {
             timeout,
             config.max_output_bytes,
             &mut budget,
+            stop,
         )
         .await;
         results.push(item);
+        if stop.is_cancelled() {
+            break;
+        }
     }
 
     CheckReport::from_results(
         canonical_root.display().to_string(),
         manifest_display,
         budget.truncated,
+        stop.is_cancelled()
+            .then_some(validated_checks.len() - results.len()),
         results,
     )
 }
@@ -590,6 +656,7 @@ impl CheckReport {
         root: String,
         manifest: String,
         truncated: bool,
+        skipped: Option<usize>,
         checks: Vec<CheckReportItem>,
     ) -> Self {
         let mut summary = CheckSummary {
@@ -604,7 +671,7 @@ impl CheckReport {
             }
         }
         // Exit code 2 (runner/manifest error) wins over exit code 1 (expectation mismatch).
-        let (status, exit_code) = if summary.error > 0 {
+        let (status, exit_code) = if skipped.is_some() || summary.error > 0 {
             (ReportStatus::Error, 2)
         } else if summary.failed > 0 {
             (ReportStatus::Failed, 1)
@@ -619,7 +686,9 @@ impl CheckReport {
             manifest,
             truncated,
             summary,
-            error: None,
+            error: skipped.map(|count| {
+                format!("suite interrupted or cleanup failed, skipped {count} checks")
+            }),
             checks,
         }
     }
@@ -914,9 +983,10 @@ async fn run_single_check(
     timeout: Duration,
     max_output_bytes: usize,
     budget: &mut SuiteReportBudget,
+    stop: &CancellationToken,
 ) -> CheckReportItem {
     let expected = build_expected_summary(spec, budget);
-    match execute_bounded_process(&spec.argv, root, timeout, max_output_bytes).await {
+    match execute_bounded_process(&spec.argv, root, timeout, max_output_bytes, stop).await {
         Ok(output) => evaluate_completed_check(spec, expected, output, budget),
         Err(err) => {
             let raw_reason = match err {
@@ -988,35 +1058,69 @@ async fn execute_bounded_process(
     root: &Path,
     timeout: Duration,
     max_output_bytes: usize,
+    stop: &CancellationToken,
 ) -> std::result::Result<BoundedChildOutput, BoundedExecError> {
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
+    let mut tree = CommandWrap::from(cmd);
+    tree.wrap(KillOnDrop);
+    #[cfg(unix)]
+    tree.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    tree.wrap(process_wrap::tokio::JobObject);
+
+    // JobObject creates the process suspended. Enroll it in a parent
+    // accounting job before the wrapper resumes it or it can spawn children.
+    #[cfg(windows)]
+    let tracker = windows_job::Tracker::new()
         .map_err(|err| BoundedExecError::SpawnFailed(err.to_string()))?;
-    run_bounded_child(&mut child, timeout, max_output_bytes).await
+    let mut child = tree
+        .spawn_with(|command| {
+            let child = command.spawn()?;
+            #[cfg(windows)]
+            tracker.attach(&child)?;
+            Ok(child)
+        })
+        .map_err(|err| BoundedExecError::SpawnFailed(err.to_string()))?;
+    let mut result = run_bounded_child(child.as_mut(), timeout, max_output_bytes, stop).await;
+    if let Err(
+        BoundedExecError::TimedOut { cleanup_error, .. }
+        | BoundedExecError::OutputLimitExceeded { cleanup_error, .. }
+        | BoundedExecError::IoFailure { cleanup_error, .. },
+    ) = &mut result
+    {
+        #[cfg(windows)]
+        if let Err(err) = tracker.wait_empty().await {
+            let message = format!("failed to verify Windows job termination: {err}");
+            *cleanup_error = Some(append_cleanup_error(message, cleanup_error.take()));
+        }
+        if cleanup_error.is_some() {
+            stop.cancel();
+        }
+    }
+    result
 }
 
 async fn run_bounded_child(
-    child: &mut tokio::process::Child,
+    child: &mut dyn ChildWrapper,
     timeout: Duration,
     max_output_bytes: usize,
+    stop: &CancellationToken,
 ) -> std::result::Result<BoundedChildOutput, BoundedExecError> {
     let mut stdout_pipe = child
-        .stdout
+        .stdout()
         .take()
         .ok_or_else(|| BoundedExecError::IoFailure {
             detail: "missing piped stdout".to_string(),
             cleanup_error: None,
         })?;
     let mut stderr_pipe = child
-        .stderr
+        .stderr()
         .take()
         .ok_or_else(|| BoundedExecError::IoFailure {
             detail: "missing piped stderr".to_string(),
@@ -1029,19 +1133,22 @@ async fn run_bounded_child(
     let mut err_chunk = [0u8; READ_CHUNK_BYTES];
     let mut stdout_done = false;
     let mut stderr_done = false;
-    let mut exit_status: Option<ExitStatus> = None;
 
-    let deadline = tokio::time::sleep(timeout);
+    let deadline = async {
+        tokio::select! {
+            _ = tokio::time::sleep(timeout) => (),
+            _ = stop.cancelled() => (),
+        }
+    };
     tokio::pin!(deadline);
 
-    while !stdout_done || !stderr_done || exit_status.is_none() {
+    // A descendant can retain a pipe after its parent exits. Keep the
+    // leader unreaped until both pipes close so its PID cannot be reused.
+    while !stdout_done || !stderr_done {
         tokio::select! {
             _ = &mut deadline => {
                 let cleanup_error = terminate_and_reap(child).await.err();
-                return Err(BoundedExecError::TimedOut {
-                    secs: timeout.as_secs(),
-                    cleanup_error,
-                });
+                return Err(limit_error(timeout, stop, cleanup_error));
             }
             res = stdout_pipe.read(&mut out_chunk), if !stdout_done => {
                 match res {
@@ -1089,42 +1196,184 @@ async fn run_bounded_child(
                     }
                 }
             }
-            status = child.wait(), if exit_status.is_none() => {
-                match status {
-                    Ok(status) => exit_status = Some(status),
-                    Err(err) => {
-                        let cleanup_error = terminate_and_reap(child).await.err();
-                        return Err(BoundedExecError::IoFailure {
-                            detail: format!("child wait: {err}"),
-                            cleanup_error,
-                        });
-                    }
+        }
+    }
+
+    // Wait on the direct child only. A whole-job wait can leave a blocking
+    // worker alive after cancellation. Keep the wrapper for tree termination.
+    tokio::select! {
+        status = child.inner_mut().wait() => match status {
+            Ok(exit_status) => Ok(BoundedChildOutput { exit_status, stdout: stdout_buf }),
+            Err(err) => Err(BoundedExecError::IoFailure {
+                detail: format!("child wait: {err}"),
+                cleanup_error: terminate_and_reap(child).await.err(),
+            }),
+        },
+        _ = &mut deadline => Err(limit_error(timeout, stop, terminate_and_reap(child).await.err())),
+    }
+}
+
+fn limit_error(
+    timeout: Duration,
+    stop: &CancellationToken,
+    cleanup_error: Option<String>,
+) -> BoundedExecError {
+    if stop.is_cancelled() {
+        BoundedExecError::IoFailure {
+            detail: "check interrupted".into(),
+            cleanup_error,
+        }
+    } else {
+        BoundedExecError::TimedOut {
+            secs: timeout.as_secs(),
+            cleanup_error,
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_job {
+    use std::{
+        io,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        ptr,
+        time::Duration,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    };
+
+    pub(super) struct Tracker(OwnedHandle);
+
+    impl Tracker {
+        pub(super) fn new() -> io::Result<Self> {
+            // SAFETY: an unnamed job with default security returns an owned handle.
+            let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: the handle is valid and has no other owner.
+            Ok(Self(unsafe { OwnedHandle::from_raw_handle(handle) }))
+        }
+
+        pub(super) fn attach(&self, child: &tokio::process::Child) -> io::Result<()> {
+            let process = child
+                .raw_handle()
+                .ok_or_else(|| io::Error::other("missing process handle"))?;
+            // SAFETY: both handles remain open throughout this call.
+            if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        pub(super) async fn wait_empty(&self) -> io::Result<()> {
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_secs(super::REAP_WAIT_SECONDS);
+            loop {
+                let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+                // SAFETY: the output buffer and size match the requested information class.
+                let ok = unsafe {
+                    QueryInformationJobObject(
+                        self.0.as_raw_handle(),
+                        JobObjectBasicAccountingInformation,
+                        ptr::from_mut(&mut info).cast(),
+                        std::mem::size_of_val(&info) as u32,
+                        ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(io::Error::last_os_error());
                 }
+                if info.ActiveProcesses == 0 {
+                    return Ok(());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "job still has active processes",
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
     }
-
-    Ok(BoundedChildOutput {
-        exit_status: exit_status.expect("loop exits only once exit_status is Some"),
-        stdout: stdout_buf,
-    })
 }
 
-async fn terminate_and_reap(child: &mut tokio::process::Child) -> std::result::Result<(), String> {
-    if let Err(err) = child.start_kill() {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return Ok(());
+// In containers with a non-reaping PID 1, killpg(0) continues to see zombies.
+// Only trust a positive observation of zombie members and no live members.
+#[cfg(target_os = "linux")]
+fn only_zombies(proc_root: &Path, group: u32) -> bool {
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return false;
+    };
+    let mut seen = false;
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
+            continue;
         }
-        return Err(format!("failed to signal child process: {err}"));
+        let Ok(stat) = fs::read(entry.path().join("stat")) else {
+            continue;
+        };
+        // comm can contain spaces, closing parentheses and non-UTF8 bytes.
+        let stat = String::from_utf8_lossy(&stat);
+        let Some((_, fields)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let mut fields = fields.split_ascii_whitespace();
+        let state = fields.next();
+        if fields.nth(1).and_then(|id| id.parse::<u32>().ok()) == Some(group) {
+            if state != Some("Z") {
+                return false;
+            }
+            seen = true;
+        }
     }
-    reap_child_with_deadline(child, Duration::from_secs(REAP_WAIT_SECONDS)).await
+    seen
+}
+
+async fn terminate_and_reap(child: &mut dyn ChildWrapper) -> std::result::Result<(), String> {
+    #[cfg(unix)]
+    let group = child.id();
+    let limit = Duration::from_secs(REAP_WAIT_SECONDS);
+    #[cfg(unix)]
+    let started = tokio::time::Instant::now();
+    let signal = child.start_kill();
+    if signal.is_err() {
+        let _ = child.inner_mut().start_kill();
+    }
+    reap_child_with_deadline(child, limit).await?;
+    #[cfg(unix)]
+    if let Some(group) = group {
+        use nix::{errno::Errno, sys::signal::killpg, unistd::Pid};
+        // A group with just a zombie leader may reject SIGKILL on Darwin.
+        // After reaping, ESRCH confirms the group has disappeared.
+        loop {
+            match killpg(Pid::from_raw(group as i32), None) {
+                Err(Errno::ESRCH) => return Ok(()),
+                Ok(()) | Err(Errno::EPERM) => {
+                    if started.elapsed() >= limit {
+                        #[cfg(target_os = "linux")]
+                        if only_zombies(Path::new("/proc"), group) {
+                            return Ok(());
+                        }
+                        return Err("check group still present after cleanup deadline".into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(err) => return Err(format!("cannot verify check group termination: {err}")),
+            }
+        }
+    }
+    signal.map_err(|err| format!("failed to terminate check process tree: {err}"))
 }
 
 async fn reap_child_with_deadline(
-    child: &mut tokio::process::Child,
+    child: &mut dyn ChildWrapper,
     reap_timeout: Duration,
 ) -> std::result::Result<(), String> {
-    match tokio::time::timeout(reap_timeout, child.wait()).await {
+    match tokio::time::timeout(reap_timeout, child.inner_mut().wait()).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(err)) => Err(format!("failed to reap child process: {err}")),
         Err(_) => Err(format!(
@@ -1401,7 +1650,6 @@ pub fn render_human_report(report: &CheckReport) -> String {
 
     if let Some(err) = &report.error {
         lines.push(format!("Reason: {err}"));
-        return lines.join("\n");
     }
 
     for item in &report.checks {
@@ -1468,6 +1716,47 @@ fn format_actual_line(actual: &ActualSummary) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_zombies_requires_at_least_one_match_and_no_live_members() {
+        let proc = tempfile::tempdir().unwrap();
+        let write = |pid: u32, state: &str, group: u32| {
+            let dir = proc.path().join(pid.to_string());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("stat"),
+                format!("{pid} (a ) b) {state} 1 {group} 0"),
+            )
+            .unwrap();
+        };
+        write(10, "S", 10);
+        assert!(!only_zombies(proc.path(), 12));
+        write(12, "Z", 12);
+        assert!(only_zombies(proc.path(), 12));
+        write(13, "R", 12);
+        assert!(!only_zombies(proc.path(), 12));
+    }
+
+    #[test]
+    fn cancellation_after_passing_check_cannot_pass_the_suite() {
+        // Model the report inputs when the current check passed but a
+        // signal stopped the suite before the next check.
+        let item = CheckReportItem {
+            name: "finished".into(),
+            status: CheckStatus::Passed,
+            expected: ExpectedSummary::default(),
+            actual: ActualSummary::default(),
+            reason: "passed".into(),
+            mismatches: Vec::new(),
+        };
+        let report =
+            CheckReport::from_results(".".into(), "checks.toml".into(), false, Some(2), vec![item]);
+        assert_eq!(report.status, ReportStatus::Error);
+        assert_eq!(report.exit_code, 2);
+        assert!(report.error.as_deref().unwrap().contains("skipped 2"));
+        assert!(render_human_report(&report).contains("[PASS] finished"));
+    }
 
     #[test]
     fn strict_json_pointer_parses_root_and_escapes() {
@@ -1652,7 +1941,7 @@ argv = ["echo", "hi"]
         let _stdin_hold = child.stdin.take().expect("hold child open until timeout");
         let result = tokio::time::timeout(
             Duration::from_secs(5),
-            run_bounded_child(&mut child, Duration::ZERO, 1024),
+            run_bounded_child(&mut child, Duration::ZERO, 1024, &CancellationToken::new()),
         )
         .await
         .expect("runner did not return after timeout");

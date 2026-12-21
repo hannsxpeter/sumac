@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-11-23
+## [1.2.0] - 2026-12-21
 
 ### Added
 
@@ -24,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - managed Codex artifact writes now preserve the native Codex `config.toml`
+- When a check times out or exceeds an output limit, Sumac stops its Unix
+  process group or Windows job. On Unix, SIGINT, SIGTERM and SIGHUP cancel
+  the remaining checks.
+- Generated agent instructions label commands from CLI help as independent
+  examples so agents do not follow them as a sequence.
 
 ## [1.0.10] - 2026-03-28
 

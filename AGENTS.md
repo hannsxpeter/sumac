@@ -3,7 +3,7 @@
 
 Use `sxmc` (Sumac) as a portable terminal workflow across AI tools in this repo.
 
-Summary: Sumac — bring out what your tools can do (Skills × MCP × CLI)
+Summary: Sumac helps AI agents verify workflow results and detect CLI changes
 
 Recommended startup guidance:
 - When the exact CLI surface is unclear, start with `sxmc inspect cli <tool> --depth 1 --format json-pretty`.

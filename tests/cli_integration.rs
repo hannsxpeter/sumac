@@ -5729,6 +5729,10 @@ fn test_scaffold_agent_doc_apply_preserves_existing_content() {
     assert!(contents.contains("Keep me."));
     assert!(contents.contains("<!-- sxmc:begin cli-ai:openai-codex -->"));
     assert!(contents.contains("sxmc CLI Surface: `gh`"));
+    assert!(contents.contains(
+        "Independent examples from CLI help:\n- `gh pr list --repo openai/openai-python`"
+    ));
+    assert!(!contents.contains("Preferred flow:"));
 }
 
 #[test]

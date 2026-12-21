@@ -487,15 +487,15 @@ if has_cmd curl && curl -s --max-time 5 "$PETSTORE_URL" >/dev/null 2>&1; then
 
   api_search=$("$SXMC" api "$PETSTORE_URL" --search pet --list 2>/dev/null)
   json_check "$api_search" "d.get('count', 0) >= 3" && pass "api --search pet filters" || fail "api --search"
-
-  api_call=$("$SXMC" api "$PETSTORE_URL" getPetById petId=1 --pretty 2>&1)
-  if echo "$api_call" | grep -qE '"id"|"status"|"body"'; then
-    pass "api call getPetById returns response"
-  else
-    fail "api call" "${api_call:0:100}"
-  fi
 else
-  skip "API mode tests" "no network or curl unavailable"
+  skip "Petstore discovery" "no network or curl unavailable"
+fi
+
+# The public demo has mutable data. Exercise the lookup with a known result.
+if api_call=$(python3 "$ROOT/scripts/smoke_pet_lookup.py" "$SXMC_WIN" 2>&1); then
+  pass "api call getPetById returns the expected pet"
+else
+  fail "api call" "${api_call:0:500}"
 fi
 
 # ── Section 13: Doctor Command ──

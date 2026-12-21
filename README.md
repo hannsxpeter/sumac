@@ -1,62 +1,60 @@
 # Sumac (`sxmc`)
 
-Sumac makes AI assistants stop guessing how your tools work.
+Sumac helps AI agents use local tools reliably and catches workflow failures
+that exit codes alone miss.
 
-It inspects the real tools already on your machine, turns them into structured
-profiles, and uses that knowledge to generate AI-host startup docs, client
-config, MCP wrappers, and reusable discovery artifacts from one Rust binary.
+It inspects installed CLIs and detects changes to commands and flags. Its
+`sxmc check` command runs trusted local workflows and verifies their exit codes
+and JSON results. One Rust binary also bridges skills, MCP servers, and APIs,
+and keeps generated AI host configuration in sync across supported agents.
 
 [Crates.io](https://crates.io/crates/sxmc) | [docs.rs](https://docs.rs/sxmc/latest/sxmc/)
 
-Stable `1.x` line: Sumac now treats `setup -> add -> status -> sync` as the
-maintained onboarding and reconciliation loop for day-to-day use.
+## Catch a successful command that returns the wrong result
 
-## Stable Product Path
+A jobs tool renames `status` to `state`. Your script still exits successfully
+and reports zero failures. An agent reading that result could give the all clear
+even though the billing export failed.
 
-If you only learn four commands, learn these:
+Try the [example](tests/fixtures/failed-jobs) from a checkout with Python 3 and
+Sumac 1.2 installed. Both runs use the same two jobs.
 
 ```bash
-sxmc setup --root .
+cd tests/fixtures/failed-jobs
+sxmc check
+sxmc check --manifest checks-v2-drift.toml
+```
+
+The first check passes. The second exits 1 and reports that the count fell
+from one to zero and `job-17` disappeared. Sumac checks the expectations you
+write in [the manifest](tests/fixtures/failed-jobs/.sxmc/checks.toml).
+Run only manifests you trust. They execute local commands.
+
+## Check what changed after a tool upgrade
+
+Save a profile of the installed GitHub CLI, then compare it after an upgrade.
+
+```bash
+sxmc inspect cli gh --depth 1 --format json > before.json
+# After upgrading gh
+sxmc inspect diff gh --depth 1 --before before.json --exit-code
+```
+
+Inspection reads the tool's help. It can flag changes to commands and required
+options. Use `sxmc check` to verify the results your workflow depends on.
+
+## Keep agent instructions current
+
+From the project root, preview onboarding, add the tool, then review changes
+before applying them. Use `--global` for user settings.
+
+```bash
+sxmc setup --tool gh --root . --preview
 sxmc add gh --root .
 sxmc status --human
+sxmc sync --root .
 sxmc sync --root . --apply
 ```
-
-When you want user-level host files instead of repo-local files, switch the
-same workflow to `--global`:
-
-```bash
-sxmc setup --global
-sxmc add gh --global
-sxmc status --global --human
-sxmc sync --global --apply
-```
-
-What they mean:
-
-- `sxmc setup`: onboard the common tools a repo uses
-- `sxmc add <tool>`: teach Sumac and your AI hosts one more CLI
-- `sxmc status`: see what your AI knows, what is stale, and what to do next
-- `sxmc sync`: reconcile saved profiles and generated host artifacts as tools change
-
-## Why It Exists
-
-Without Sumac, the same capability usually gets rebuilt several times:
-- a skill adapter for one agent
-- a JSON-RPC script for one MCP server
-- a thin shell wrapper for one API
-- per-host startup docs and config files for AI tools
-
-Sumac collapses that into one installable binary (`sxmc`) with four core flows:
-
-```text
-Skills -> MCP server
-MCP server -> CLI
-API -> CLI
-CLI -> AI startup surfaces
-```
-
-That means less glue code, narrower MCP discovery, fewer retry turns, and much less repeated setup across Claude Code, Cursor, Gemini CLI, Copilot, Codex-style tools, and generic MCP clients. The CLI command is `sxmc` — short to type, same letters as the brand.
 
 ## Install
 
@@ -69,7 +67,7 @@ Other channels:
 - npm wrapper: [`packaging/npm`](packaging/npm)
 - Homebrew formula: [`packaging/homebrew/sxmc.rb`](packaging/homebrew/sxmc.rb)
 
-## Quick Start
+## Connect skills, MCP servers and APIs
 
 Serve local skills over MCP:
 
@@ -220,6 +218,16 @@ See:
 - [Validation Guide](docs/VALIDATION.md)
 
 ## Command Overview
+
+For reliability checks, start with:
+
+- `sxmc inspect cli` to inspect an installed tool
+- `sxmc inspect diff` to compare CLI profiles and gate detected changes
+- `sxmc check` to verify local workflow exit codes and JSON results
+- `sxmc status` and `sxmc sync` to find and reconcile stale agent context
+
+The remaining commands provide bridges and host support for the same local
+tooling workflow.
 
 - `sxmc setup` / `sxmc add`: first-run onboarding and one-tool onboarding
 - `sxmc status` / `sxmc sync`: maintained-state view and reconciliation loop

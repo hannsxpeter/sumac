@@ -41,12 +41,29 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn run_sxmc_bounded(args: &[&str], cwd: Option<&Path>, home: &Path) -> Output {
+    run_with_hup(args, cwd, home, None)
+}
+
+fn run_with_hup(
+    args: &[&str],
+    cwd: Option<&Path>,
+    home: &Path,
+    disposition: Option<&str>,
+) -> Output {
+    let launcher = disposition.map(|mode| (python_exe(), mode));
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("build tokio runtime");
     rt.block_on(async {
-        let mut cmd = tokio::process::Command::new(cargo_bin("sxmc"));
+        let mut cmd = if let Some((python, mode)) = launcher {
+            let mut cmd = tokio::process::Command::new(python);
+            cmd.arg("-c").arg("import os,signal,sys; signal.signal(signal.SIGHUP,getattr(signal,sys.argv[1])); os.execv(sys.argv[2],sys.argv[2:])")
+                .arg(mode).arg(cargo_bin("sxmc"));
+            cmd
+        } else {
+            tokio::process::Command::new(cargo_bin("sxmc"))
+        };
         cmd.args(args)
             .env("HOME", home)
             .env("USERPROFILE", home)
@@ -745,6 +762,137 @@ expect_exit = 0
     assert_eq!(report["checks"][0]["status"], "error");
     let reason = report["checks"][0]["reason"].as_str().unwrap_or("");
     assert_eq!(reason, "command timed out after 1s");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_respects_inherited_ignored_hangup() {
+    let tmp = TempDir::new().unwrap();
+    let py = python_exe();
+    write_manifest(
+        tmp.path(),
+        &format!(
+            r#"version = 1
+[[checks]]
+name = "hangup"
+argv = [{py:?}, "-c", "import os, signal, time; os.kill(os.getppid(), signal.SIGHUP); time.sleep(0.1)"]
+[[checks]]
+name = "continued"
+argv = [{py:?}, "-c", "pass"]
+"#
+        ),
+    );
+    let out = run_with_hup(
+        &["check", "--format", "json"],
+        Some(tmp.path()),
+        tmp.path(),
+        Some("SIG_IGN"),
+    );
+    let report = parse_stdout_json(&out);
+    assert_eq!(out.status.code(), Some(0), "{report}");
+    assert_eq!(report["summary"]["passed"], 2, "{report}");
+}
+
+#[test]
+fn check_limits_release_descendant_socket_before_next_check() {
+    let py = python_exe();
+    let modes = ["timeout", "stdout", "stderr"];
+    #[cfg(unix)]
+    let modes = modes.into_iter().chain(["SIGINT", "SIGTERM", "SIGHUP"]);
+    for mode in modes {
+        let tmp = TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("wrapper.py"),
+            r#"
+import os, subprocess, sys
+subprocess.run([sys.executable, "worker.py", sys.argv[1], str(os.getppid())], check=True)
+"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("worker.py"),
+            r#"
+import pathlib, socket, sys, time
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+sock.listen()
+pathlib.Path("port").write_text(str(sock.getsockname()[1]))
+if sys.argv[1].startswith("SIG"):
+    import os, signal
+    os.kill(int(sys.argv[2]), getattr(signal, sys.argv[1]))
+elif sys.argv[1] != "timeout":
+    print("x" * 8192, file=getattr(sys, sys.argv[1]), flush=True)
+time.sleep(24)
+"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("probe.py"),
+            r#"
+import pathlib, socket
+pathlib.Path("probed").touch()
+port = int(pathlib.Path("port").read_text())
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", port))
+"#,
+        )
+        .unwrap();
+        write_manifest(
+            tmp.path(),
+            &format!(
+                r#"version = 1
+[[checks]]
+name = "wrapper"
+argv = [{py:?}, "wrapper.py", "{mode}"]
+[[checks]]
+name = "probe"
+argv = [{py:?}, "probe.py"]
+"#
+            ),
+        );
+        let out = run_with_hup(
+            &[
+                "check",
+                "--root",
+                tmp.path().to_str().unwrap(),
+                "--timeout-seconds",
+                "7",
+                "--max-output-bytes",
+                "4096",
+                "--format",
+                "json",
+            ],
+            None,
+            tmp.path(),
+            (mode == "SIGHUP").then_some("SIG_DFL"),
+        );
+        let report = parse_stdout_json(&out);
+        assert_eq!(out.status.code(), Some(2), "{report}");
+        if mode.starts_with("SIG") {
+            assert!(!tmp.path().join("probed").exists(), "{report}");
+            assert_eq!(report["summary"]["total"], 1, "{report}");
+            assert!(
+                report["error"].as_str().unwrap().contains("skipped 1"),
+                "{report}"
+            );
+            let port: u16 = fs::read_to_string(tmp.path().join("port"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            std::net::TcpListener::bind(("127.0.0.1", port))
+                .expect("socket still held after interrupt");
+            continue;
+        }
+        let reason = if mode == "timeout" { "timed out" } else { mode };
+        assert!(
+            report["checks"][0]["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(reason),
+            "{report}"
+        );
+        assert_eq!(report["checks"][1]["status"], "passed", "{report}");
+    }
 }
 
 #[test]

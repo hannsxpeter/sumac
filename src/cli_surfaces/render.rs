@@ -45,9 +45,9 @@ pub(crate) fn render_agent_doc(profile: &CliSurfaceProfile, client: AiClientProf
 
     if !profile.examples.is_empty() {
         lines.push(String::new());
-        lines.push("Preferred flow:".into());
-        for (index, example) in profile.examples.iter().take(3).enumerate() {
-            lines.push(format!("{}. `{}`", index + 1, example.command));
+        lines.push("Independent examples from CLI help:".into());
+        for example in profile.examples.iter().take(3) {
+            lines.push(format!("- `{}`", example.command));
         }
     } else {
         lines.push(String::new());
@@ -158,7 +158,7 @@ pub(crate) fn render_portable_agent_doc(profile: &CliSurfaceProfile) -> String {
 
     if !profile.examples.is_empty() {
         lines.push(String::new());
-        lines.push("Preferred commands:".into());
+        lines.push("Independent examples from CLI help:".into());
         for example in profile.examples.iter().take(4) {
             lines.push(format!("- `{}`", example.command));
         }
@@ -544,6 +544,16 @@ mod tests {
                 generated_at: "unix:0".into(),
             },
         }
+    }
+
+    #[test]
+    fn portable_help_examples_are_independent() {
+        let profile = serde_json::from_str(include_str!("../../examples/profiles/from_cli.json"))
+            .expect("valid example profile");
+        let doc = super::render_portable_agent_doc(&profile);
+        assert!(doc.contains(
+            "Independent examples from CLI help:\n- `gh pr list --repo openai/openai-python`"
+        ));
     }
 
     #[test]

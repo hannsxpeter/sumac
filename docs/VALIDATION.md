@@ -12,12 +12,14 @@ release-by-release milestone table.
 From the repo root:
 
 ```bash
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
-cargo package --allow-dirty
+cargo build --locked
 bash scripts/certify_release.sh target/debug/sxmc tests/fixtures
-SXMC=target/debug/sxmc bash scripts/test-sxmc.sh --json /tmp/sxmc-test-results.json
+target/debug/sxmc check --root . --timeout-seconds 600
 ```
+
+Certification runs formatting, Clippy, Rust tests, package verification,
+portable and cross-client smoke checks, and the complete shell suite.
+The project manifest verifies the known failed job, formatting and Clippy.
 
 Optional real-world MCP pass when Node and network are available:
 
@@ -80,6 +82,8 @@ High-value scenarios covered in this stack include:
 - zero-argument tool interoperability
 - rewrite parity coverage for `setup`, `add`, `status`, and `sync`
 - CLI inspection, startup artifact preview, managed doc apply, and Cursor config merge coverage
+- deterministic workflow output assertions for exit status, JSON types, and exact values, including silent false-zero failures after schema drift
+- timeout and output-limit cleanup of direct check processes and descendants in their Unix process group or Windows job
 - doctor JSON and human-mode coverage
 - cache statistics, cache invalidation, and batch CLI inspection coverage
 - discovery-tool-manifest serving over stdio and HTTP smoke coverage
@@ -359,7 +363,7 @@ side-by-side with/without comparisons.
 
 Repeated standalone **`sxmc stdio …`** invocations do **not** share MCP session memory. For continuity, use **`sxmc mcp session <server>`** (see validation run §9).
 
-Current CLI-to-AI coverage is automated rather than client-UI-driven:
+Automated coverage of generated host files includes the following checks.
 
 - `inspect cli` self-guard and self-inspection with `--allow-self`
 - `init ai` preview mode for Claude-style startup docs

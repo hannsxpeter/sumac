@@ -2,6 +2,8 @@
 
 The shortest path through `sxmc` is:
 
+- `check` to prove a local workflow still returns the expected result
+- `inspect cli` and `inspect diff` to inspect a tool and detect interface drift
 - `setup` for first-run onboarding across common tools
 - `add` when you want to onboard one more CLI
 - `status` to see what your AI knows and what is stale
@@ -13,7 +15,6 @@ The shortest path through `sxmc` is:
 - `wrap` to turn an existing CLI into a focused MCP server immediately
 - `api`, `spec`, and `graphql` for API-to-CLI flows
 - `inspect cli`, `init ai`, and `scaffold` for CLI-to-AI startup artifacts
-- `check` to verify local workflow scripts against `.sxmc/checks.toml`
 
 For the rewrite milestone, the maintained baseline for this lifecycle is
 captured in [GOLDEN_PATH_CONTRACT.md](GOLDEN_PATH_CONTRACT.md).
@@ -863,7 +864,13 @@ Options and defaults:
   valid range `1..=3600`)
 - `--max-output-bytes <BYTES>`: per-stream stdout and stderr byte limit per
   check (default `1048576`, valid range `1..=67108864`); exceeding the limit
-  terminates and reaps the child
+  or timing out stops the Unix process group or Windows job and reaps the
+  direct child. Processes that deliberately leave the group can escape cleanup.
+
+On Unix, SIGINT, SIGTERM and SIGHUP interrupt the active check. Sumac
+preserves an ignored SIGHUP when launched under `nohup`. An interrupt
+or a failure to confirm cleanup stops the suite and returns exit 2. The
+report lists the checks that ran and indicates how many were skipped.
 
 Manifest schema (`version = 1`):
 
@@ -916,8 +923,8 @@ Exit codes and error reporting:
   with `--format json`.
 - Optional diagnostics share a 128 KiB budget measured in encoded JSON bytes.
   Large values may appear as previews. The report sets `truncated` when it
-  shortens or omits detail. Every check still has a result, and all assertions
-  contribute to that result.
+  shortens or omits detail. Each executed check retains its result and all
+  evaluated assertions contribute to that result.
 
 ## Agent Guidance
 

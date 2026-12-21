@@ -22,6 +22,8 @@ It is a promise that the core user workflow is stable enough to depend on:
 
 These command families are the stable product spine for the `1.x` line:
 
+- `sxmc check`
+- `sxmc inspect diff`
 - `sxmc setup`
 - `sxmc add`
 - `sxmc doctor`

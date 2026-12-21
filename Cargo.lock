@@ -2461,9 +2461,11 @@ dependencies = [
  "ed25519-dalek",
  "glob",
  "hmac",
+ "nix",
  "notify",
  "postgres",
  "predicates",
+ "process-wrap",
  "rand 0.8.5",
  "regex",
  "reqwest",
@@ -2484,6 +2486,7 @@ dependencies = [
  "tower",
  "tower-http",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
