@@ -8,7 +8,7 @@ Read it together with:
 - [USAGE.md](USAGE.md) for the canonical daily workflows
 - [VALIDATION.md](VALIDATION.md) for the release bar and current validation pass
 
-## What changed in 2.0.0
+## What changed in 2.0.1
 
 The MCP upgrade changes public Rust types. See the [migration guide](USAGE.md#upgrading-from-1x)
 for details on the Rust API, task reporting and HTTP proxy settings.

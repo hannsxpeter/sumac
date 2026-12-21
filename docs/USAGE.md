@@ -39,7 +39,7 @@ Prebuilt release archives and checksums are published on GitHub Releases.
 
 ## Upgrading from 1.x
 
-Sumac 2.0.0 keeps the CLI commands and default MCP handshake from 1.2.0.
+Sumac 2.0.1 keeps the CLI commands and default MCP handshake from 1.2.0.
 The major version change reflects a breaking change to the public Rust API.
 
 - **MCP clients.** Leave `SXMC_MCP_LIFECYCLE` unset to send `initialize` first.
@@ -52,7 +52,7 @@ The major version change reflects a breaking change to the public Rust API.
 - **JSON consumers.** Tool summaries now report `execution` as `null`.
   Server summaries use the MCP tasks extension for `capabilities.tasks`.
   Servers advertising only the legacy task capability report `false`.
-- **Rust callers.** Update direct SDK dependencies to `rmcp` 3. Sumac 2.0.0
+- **Rust callers.** Update direct SDK dependencies to `rmcp` 3. Sumac 2.0.1
   was tested with `rmcp` 3.1.2. Both `StdioClient::server_info()` and
   `HttpClient::server_info()` now return `Option<ServerPeerInfo>` in place
   of `Option<ServerInfo>`. Import `rmcp::model::ServerPeerInfo` and handle
