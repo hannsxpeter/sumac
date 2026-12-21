@@ -1,8 +1,8 @@
 class Sxmc < Formula
   desc "Reliable AI tool workflows, CLI drift checks, and workflow assertions"
   homepage "https://github.com/hannsxpeter/sumac"
-  url "https://github.com/hannsxpeter/sumac/archive/refs/tags/v1.0.10.tar.gz"
-  sha256 "28a96c142657d927cfce673c1995bf6a318d81b4dced5bae2d6ac152471bde5c"
+  url "https://github.com/hannsxpeter/sumac/archive/refs/tags/v1.2.0.tar.gz"
+  sha256 "545c23a0abba42392312ca38478241b224ca8fdbdd969decec3c6fec9ed6d249"
   license "MIT"
   head "https://github.com/hannsxpeter/sumac.git", branch: "master"
 
