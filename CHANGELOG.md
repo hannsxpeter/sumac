@@ -6,9 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-21
+## [2.0.1] - 2026-12-21
 
-The public Rust API changes in this release require a major version bump.
+This is the first available 2.x release of the MCP upgrade. An earlier
+2.0.0 crate was yanked and its version cannot be reused.
 See [Upgrading from 1.x](docs/USAGE.md#upgrading-from-1x).
 
 ### Added
@@ -1037,8 +1038,8 @@ See [Upgrading from 1.x](docs/USAGE.md#upgrading-from-1x).
 - Tool name extraction for multi-dot filenames
 - API auth flow alignment with CLI docs
 
-[Unreleased]: https://github.com/hannsxpeter/sumac/compare/v2.0.0...HEAD
-[2.0.0]: https://github.com/hannsxpeter/sumac/compare/v1.2.0...v2.0.0
+[Unreleased]: https://github.com/hannsxpeter/sumac/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/hannsxpeter/sumac/compare/v1.2.0...v2.0.1
 [0.1.1]: https://github.com/hannsxpeter/sumac/compare/v0.1.0...v0.1.1
 [0.1.2]: https://github.com/hannsxpeter/sumac/compare/v0.1.1...v0.1.2
 [0.1.3]: https://github.com/hannsxpeter/sumac/compare/v0.1.2...v0.1.3
