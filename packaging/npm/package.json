@@ -1,7 +1,7 @@
 {
   "name": "@aihxp/sxmc",
-  "version": "1.0.10",
-  "description": "Thin npm wrapper for the Sumac (sxmc) Rust CLI",
+  "version": "1.2.0",
+  "description": "Verify AI agent workflows, detect CLI changes and check JSON results with Sumac (sxmc)",
   "license": "MIT",
   "repository": {
     "type": "git",

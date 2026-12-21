@@ -1,0 +1,19 @@
+version = 1
+
+[[checks]]
+name = "known-failed-job"
+argv = ["python3", "tests/fixtures/failed-jobs/list_failed_jobs.py", "--mode", "v1"]
+
+[checks.json_equals]
+"/failed_count" = 1
+"/failed_job_ids" = ["job-17"]
+
+[[checks]]
+name = "rust-format"
+argv = ["cargo", "fmt", "--all", "--check"]
+expect_exit = 0
+
+[[checks]]
+name = "rust-clippy"
+argv = ["cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings"]
+expect_exit = 0

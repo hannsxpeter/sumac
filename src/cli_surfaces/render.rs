@@ -45,9 +45,9 @@ pub(crate) fn render_agent_doc(profile: &CliSurfaceProfile, client: AiClientProf
 
     if !profile.examples.is_empty() {
         lines.push(String::new());
-        lines.push("Preferred flow:".into());
-        for (index, example) in profile.examples.iter().take(3).enumerate() {
-            lines.push(format!("{}. `{}`", index + 1, example.command));
+        lines.push("Independent examples from CLI help:".into());
+        for example in profile.examples.iter().take(3) {
+            lines.push(format!("- `{}`", example.command));
         }
     } else {
         lines.push(String::new());
@@ -158,7 +158,7 @@ pub(crate) fn render_portable_agent_doc(profile: &CliSurfaceProfile) -> String {
 
     if !profile.examples.is_empty() {
         lines.push(String::new());
-        lines.push("Preferred commands:".into());
+        lines.push("Independent examples from CLI help:".into());
         for example in profile.examples.iter().take(4) {
             lines.push(format!("- `{}`", example.command));
         }
@@ -254,6 +254,36 @@ jobs:
     )
 }
 
+pub fn format_toml_key(key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        key.to_string()
+    } else {
+        toml::Value::String(key.to_string()).to_string()
+    }
+}
+
+pub fn render_codex_mcp_server_toml(
+    header_comment: &str,
+    server_name: &str,
+    command: &str,
+    args: &[String],
+) -> String {
+    let key = format_toml_key(server_name);
+    let command_literal = toml::Value::String(command.to_string()).to_string();
+    let args_literals = args
+        .iter()
+        .map(|arg| toml::Value::String(arg.clone()).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{header_comment}\n[mcp_servers.{key}]\ncommand = {command_literal}\nargs = [{args_literals}]\n"
+    )
+}
+
 pub(crate) fn render_client_config(
     client: AiClientProfile,
     server_name: &str,
@@ -261,8 +291,11 @@ pub(crate) fn render_client_config(
 ) -> String {
     let skills_display = skills_path.display().to_string();
     match client {
-        AiClientProfile::OpenaiCodex => format!(
-            "# sxmc CLI->AI startup scaffold\n[mcp_servers.{server_name}]\ncommand = \"sxmc\"\nargs = [\"serve\", \"--paths\", \"{skills_display}\"]\n"
+        AiClientProfile::OpenaiCodex => render_codex_mcp_server_toml(
+            "# sxmc CLI->AI startup scaffold",
+            server_name,
+            "sxmc",
+            &["serve".into(), "--paths".into(), skills_display],
         ),
         AiClientProfile::GenericHttpMcp => serde_json::to_string_pretty(&json!({
             "mcpServers": {
@@ -511,6 +544,16 @@ mod tests {
                 generated_at: "unix:0".into(),
             },
         }
+    }
+
+    #[test]
+    fn portable_help_examples_are_independent() {
+        let profile = serde_json::from_str(include_str!("../../examples/profiles/from_cli.json"))
+            .expect("valid example profile");
+        let doc = super::render_portable_agent_doc(&profile);
+        assert!(doc.contains(
+            "Independent examples from CLI help:\n- `gh pr list --repo openai/openai-python`"
+        ));
     }
 
     #[test]

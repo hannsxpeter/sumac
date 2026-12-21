@@ -40,6 +40,14 @@ OpenAPI / GraphQL -> client/ -> CLI workflows
 
 ## Design Boundaries
 
+### Workflow checks
+
+`src/check.rs` validates the entire manifest before starting any command.
+Each check runs with literal arguments in a separate Unix process group
+or Windows job. The runner limits time and output, then compares exit status
+and selected JSON fields. It reports execution errors separately from failed
+assertions so callers can distinguish an unavailable tool from a wrong answer.
+
 ### Skills -> MCP
 
 `sxmc serve` exposes:

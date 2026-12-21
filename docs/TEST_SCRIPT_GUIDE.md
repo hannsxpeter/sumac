@@ -144,7 +144,7 @@ Re-validates all features from v0.2.10–v0.2.21:
 | 9. Security Scanner | Prompt injection, secrets, dangerous ops |
 | 10. MCP Pipeline | bake create/list/tools/grep/remove |
 | 11. Bake Validation | Invalid source rejection, --skip-validate |
-| 12. API Mode | Petstore OpenAPI: --list, --search, call |
+| 12. API Mode | Public Petstore discovery and search, local getPetById lookup with exact JSON comparison |
 | 13. Doctor Command | JSON/human, --check, --fix, --dry-run |
 | 14. Self-Dogfooding | Repo ships its own AI config files |
 | 15. Depth & Batch | subcommand_profiles, batch, cache-stats, cache-clear |

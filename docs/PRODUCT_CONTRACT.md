@@ -21,6 +21,15 @@ reconciliation loop, use [GOLDEN_PATH_CONTRACT.md](GOLDEN_PATH_CONTRACT.md).
 
 These are the core product paths we should treat as stable:
 
+### Workflow verification
+
+`sxmc inspect diff` compares installed or saved CLI profiles. Results depend
+on the help text each tool provides and the depth inspected. For trusted
+workflows, `sxmc check` compares exit codes and selected JSON values with
+a local manifest. Exit 0 means the declared expectations passed, 1 reports
+a mismatch, and 2 reports a configuration or execution error. See the
+[manifest guide](USAGE.md#verify-local-workflows-sxmc-check).
+
 ### 1. Skills -> MCP
 
 - `sxmc serve` loads skill directories and exposes them over MCP

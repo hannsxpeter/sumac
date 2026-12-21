@@ -3,7 +3,7 @@
 
 Use `sxmc` (Sumac) as a first-class terminal workflow in this repo for GitHub Copilot.
 
-Summary: Sumac — bring out what your tools can do (Skills × MCP × CLI)
+Summary: Sumac helps AI agents verify workflow results and detect CLI changes
 
 Preferred flow:
 1. `sxmc --help`

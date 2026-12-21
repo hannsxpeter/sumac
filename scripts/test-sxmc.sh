@@ -487,15 +487,15 @@ if has_cmd curl && curl -s --max-time 5 "$PETSTORE_URL" >/dev/null 2>&1; then
 
   api_search=$("$SXMC" api "$PETSTORE_URL" --search pet --list 2>/dev/null)
   json_check "$api_search" "d.get('count', 0) >= 3" && pass "api --search pet filters" || fail "api --search"
-
-  api_call=$("$SXMC" api "$PETSTORE_URL" getPetById petId=1 --pretty 2>&1)
-  if echo "$api_call" | grep -qE '"id"|"status"|"body"'; then
-    pass "api call getPetById returns response"
-  else
-    fail "api call" "${api_call:0:100}"
-  fi
 else
-  skip "API mode tests" "no network or curl unavailable"
+  skip "Petstore discovery" "no network or curl unavailable"
+fi
+
+# The public demo has mutable data. Exercise the lookup with a known result.
+if api_call=$(python3 "$ROOT/scripts/smoke_pet_lookup.py" "$SXMC_WIN" 2>&1); then
+  pass "api call getPetById returns the expected pet"
+else
+  fail "api call" "${api_call:0:500}"
 fi
 
 # ── Section 13: Doctor Command ──
@@ -520,7 +520,34 @@ fi
 # ── Section 14: Self-Dogfooding ──
 section "14. Self-Dogfooding"
 
-DOGFOOD_FILES=(CLAUDE.md AGENTS.md GEMINI.md .cursor/rules/sxmc-cli-ai.md .github/copilot-instructions.md)
+verify_dogfood_claude_md() {
+  local repo_root="$1"
+  local claude_file="$repo_root/CLAUDE.md"
+  local agents_file="$repo_root/AGENTS.md"
+  [ -f "$agents_file" ] && grep -qi "sxmc" "$agents_file" || return 1
+  if [ -L "$claude_file" ]; then
+    python3 - "$claude_file" "$agents_file" <<'PY'
+import os, sys
+raise SystemExit(0 if os.path.realpath(sys.argv[1]) == os.path.realpath(sys.argv[2]) else 1)
+PY
+    return $?
+  fi
+  [ -f "$claude_file" ] || return 1
+  python3 - "$claude_file" <<'PY'
+from pathlib import Path
+import sys
+raw = Path(sys.argv[1]).read_bytes()
+raise SystemExit(0 if raw in (b"@AGENTS.md", b"@AGENTS.md\n", b"@AGENTS.md\r\n") else 1)
+PY
+}
+
+if verify_dogfood_claude_md "$ROOT"; then
+  pass "repo ships CLAUDE.md"
+else
+  fail "repo missing or incomplete CLAUDE.md"
+fi
+
+DOGFOOD_FILES=(AGENTS.md GEMINI.md .cursor/rules/sxmc-cli-ai.md .github/copilot-instructions.md)
 for f in "${DOGFOOD_FILES[@]}"; do
   if [ -f "$ROOT/$f" ] && grep -qi "sxmc" "$ROOT/$f"; then
     pass "repo ships $f"
@@ -1643,7 +1670,19 @@ for cmd in "${MATRIX_CLIS[@]}"; do
     ai_cmd+=( --allow-low-confidence )
   fi
   ai_out=$("${ai_cmd[@]}" 2>&1)
-  grep -q "Target:" <<<"$ai_out" && pass "$cmd: init ai claude-code" || fail "$cmd: init ai"
+  ai_status=$?
+  if [[ "$cmd" == find && "$IS_WINDOWS" -eq 0 && "$ai_status" -ne 0 &&
+        "$ai_out" == *"Refusing to generate startup-facing agent docs from a low-confidence CLI profile."* &&
+        "$ai_out" == *"Use --allow-low-confidence"* ]] && ! grep -q '^Target:' <<<"$ai_out"; then
+    pass "$cmd: init ai refuses a low-confidence profile"
+    ai_out=$("${ai_cmd[@]}" --allow-low-confidence 2>&1)
+    ai_status=$?
+  fi
+  if [ "$ai_status" -eq 0 ] && grep -q '^Target:' <<<"$ai_out"; then
+    pass "$cmd: init ai claude-code"
+  else
+    fail "$cmd: init ai" "Exit $ai_status"$'\n'"$ai_out"
+  fi
 
   ((CLI_PASS++))
 done
